@@ -2,6 +2,7 @@ import { GoogleGenAI, Type } from '@google/genai';
 import type {
   Drug,
   DrugInteractionResult,
+  DrugLeafletData,
   HybridDrugRecord,
   OcrScanResult,
   PrescriptionExtractedMed,
@@ -43,9 +44,18 @@ export async function analyzeDrugImageClient(base64Data: string, mimeType: strin
           },
         },
         {
-          text: `حلل هذه الصورة لعبوة دواء أو شريط دواء أو روشتة طبية في السوق المصري بدقة.
-استخرج كافة النصوص الظاهرة (عربي وإنجليزي)، وحدد الاسم التجاري، والمادة الفعالة، والتركيز، والشكل الدوائي، ورقم الباركود إن كان ظاهراً أسفل الخطوط.
-أعط كلمات بحث نظيفة باللغتين العربية والإنجليزية تساعد في مطابقة الدواء مع قاعدة البيانات. لا تخترع نصوصاً غير موجودة في الصورة.`,
+          text: `أنت صيدلي خبير بسوق الدواء المصري. حلل هذه الصورة لعبوة دواء أو شريط دواء أو روشتة طبية بدقة.
+1. استخرج النصوص الظاهرة (عربي وإنجليزي) ورقم الباركود إن ظهر.
+2. تعرّف على الاسم التجاري للدواء حتى لو كان الاسم التجاري فقط هو الظاهر في الصورة (مثل Panadol أو Augmentin أو Concor أو Cataflam أو Antinal وغيرها).
+3. استنتج علمياً بدقة المادة الفعالة (detectedActiveIngredient) والتركيز (detectedStrength) والشكل الدوائي (detectedDosageForm) بناءً على الاسم التجاري الظاهر حتى لو لم تكن مكتوبة بوضوح على نفس الوجه الظاهر من العبوة.
+4. اكتب ملخصاً طبياً شاملاً ودقيقاً باللغة العربية (medicalSummary) يتضمن:
+   - activeIngredientAndStrength: المادة الفعالة والتركيز الكامل.
+   - indications: دواعي الاستعمال الرئيسية بشكل واضح ومنظم.
+   - sideEffects: الأعراض الجانبية المحتملة.
+   - contraindicationsAndWarnings: موانع الاستخدام والتحذيرات المهمة.
+   - dosageSummary: الجرعة المعتادة المرجعية.
+   - egyptianAlternatives: 3 إلى 5 بدائل أو مثائل تجارية متداولة في السوق المصري بنفس المادة الفعالة.
+5. أعط كلمات بحث نظيفة باللغتين العربية والإنجليزية تساعد في مطابقة الدواء مع قاعدة البيانات.`,
         },
       ],
     },
@@ -62,6 +72,24 @@ export async function analyzeDrugImageClient(base64Data: string, mimeType: strin
           detectedBarcode: { type: Type.STRING },
           searchKeywords: { type: Type.ARRAY, items: { type: Type.STRING } },
           confidenceNote: { type: Type.STRING },
+          medicalSummary: {
+            type: Type.OBJECT,
+            properties: {
+              activeIngredientAndStrength: { type: Type.STRING },
+              indications: { type: Type.STRING },
+              sideEffects: { type: Type.STRING },
+              contraindicationsAndWarnings: { type: Type.STRING },
+              dosageSummary: { type: Type.STRING },
+              egyptianAlternatives: { type: Type.ARRAY, items: { type: Type.STRING } },
+            },
+            required: [
+              'activeIngredientAndStrength',
+              'indications',
+              'sideEffects',
+              'contraindicationsAndWarnings',
+              'egyptianAlternatives',
+            ],
+          },
         },
         required: [
           'extractedText',
@@ -72,6 +100,7 @@ export async function analyzeDrugImageClient(base64Data: string, mimeType: strin
           'detectedBarcode',
           'searchKeywords',
           'confidenceNote',
+          'medicalSummary',
         ],
       },
     },
@@ -86,7 +115,22 @@ export async function analyzeDrugImageClient(base64Data: string, mimeType: strin
     detectedDosageForm: parsed.detectedDosageForm || '',
     detectedBarcode: parsed.detectedBarcode || '',
     searchKeywords: Array.isArray(parsed.searchKeywords) ? parsed.searchKeywords : [],
-    confidenceNote: parsed.confidenceNote || 'تم تحليل الصورة بنجاح.',
+    confidenceNote: parsed.confidenceNote || 'تم تحليل الصورة وإعداد الملخص الطبي بنجاح.',
+    medicalSummary: parsed.medicalSummary
+      ? {
+          activeIngredientAndStrength:
+            parsed.medicalSummary.activeIngredientAndStrength ||
+            [parsed.detectedActiveIngredient, parsed.detectedStrength].filter(Boolean).join(' · ') ||
+            'غير محدد',
+          indications: parsed.medicalSummary.indications || '',
+          sideEffects: parsed.medicalSummary.sideEffects || '',
+          contraindicationsAndWarnings: parsed.medicalSummary.contraindicationsAndWarnings || '',
+          dosageSummary: parsed.medicalSummary.dosageSummary || '',
+          egyptianAlternatives: Array.isArray(parsed.medicalSummary.egyptianAlternatives)
+            ? parsed.medicalSummary.egyptianAlternatives.filter(Boolean).slice(0, 6)
+            : [],
+        }
+      : undefined,
   };
 }
 
@@ -441,3 +485,74 @@ export async function translateExternalDrugsClient(records: HybridDrugRecord[]):
     return records;
   }
 }
+
+export async function generateDrugLeafletClient(params: {
+  trade_name_ar: string;
+  trade_name_en: string;
+  active_ingredient: string;
+  strength?: string;
+  dosage_form?: string;
+  manufacturer?: string;
+  therapeutic_class?: string;
+}): Promise<DrugLeafletData> {
+  const ai = getClientAi();
+
+  const response = await ai.models.generateContent({
+    model: VERCEL_CLIENT_MODEL,
+    contents: `أنت مرجع صيدلاني عربي متخصص في الدستور الدوائي المصري.
+اكتب النشرة الطبية الكاملة باللغة العربية الفصحى الواضحة والمنسقة للدواء التالي:
+- الاسم التجاري: ${params.trade_name_ar} (${params.trade_name_en})
+- المادة الفعالة: ${params.active_ingredient || 'استنتجها بدقة من الاسم التجاري'}
+- التركيز المسجل: ${params.strength || 'غير مسجل — استنتجه بدقة'}
+- الشكل الدوائي: ${params.dosage_form || 'غير محدد'}
+- الشركة المنتجة: ${params.manufacturer || 'غير مسجلة — اذكر الشركة المنتجة المعروفة في مصر أو عالمياً إن توفرت'}
+- التصنيف: ${params.therapeutic_class || 'غير محدد'}
+
+قدّم بيانات مرجعية علمية دقيقة وغير تشخيصية لكل من:
+1. scientific_name: الاسم العلمي القياسي للمادة الفعالة.
+2. active_ingredient: المادة الفعالة والتركيز الكامل.
+3. strength: التركيز المعتاد لهذا المستحضر (مثلاً 500 mg أو 1 gm).
+4. manufacturer: اسم الشركة المنتجة المعروفة لهذا الدواء في مصر (إن لم يكن مسجلاً).
+5. indications: دواعي الاستعمال بالتفصيل المبسط.
+6. dosage_administration: الجرعة وطريقة الاستخدام المعتادة وفق النشرات المرجعية (مع تذكير بمراجعة الطبيب).
+7. side_effects: الأعراض الجانبية المحتملة الشائعة والنادرة المهمة.
+8. contraindications: موانع الاستخدام القطعية.
+9. warnings: التحذيرات والاحتياطات المهمة (الحمل، الرضاعة، الكبد، الكلى، إلخ).
+10. drug_interactions: أهم التداخلات الدوائية المحتملة.`,
+    config: {
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          scientific_name: { type: Type.STRING },
+          active_ingredient: { type: Type.STRING },
+          strength: { type: Type.STRING },
+          manufacturer: { type: Type.STRING },
+          indications: { type: Type.STRING },
+          dosage_administration: { type: Type.STRING },
+          side_effects: { type: Type.STRING },
+          contraindications: { type: Type.STRING },
+          warnings: { type: Type.STRING },
+          drug_interactions: { type: Type.STRING },
+        },
+        required: ['indications', 'dosage_administration', 'side_effects', 'contraindications', 'warnings'],
+      },
+    },
+  });
+
+  const parsed = JSON.parse((response.text ?? '{}').trim()) as Partial<DrugLeafletData>;
+  return {
+    scientific_name: parsed.scientific_name || params.active_ingredient || '',
+    active_ingredient: parsed.active_ingredient || params.active_ingredient || '',
+    strength: parsed.strength || params.strength || '',
+    manufacturer: parsed.manufacturer || params.manufacturer || '',
+    indications: parsed.indications || '',
+    dosage_administration: parsed.dosage_administration || '',
+    side_effects: parsed.side_effects || '',
+    contraindications: parsed.contraindications || '',
+    warnings: parsed.warnings || '',
+    drug_interactions: parsed.drug_interactions || '',
+    cachedAt: new Date().toISOString(),
+  };
+}
+

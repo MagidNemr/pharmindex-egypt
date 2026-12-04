@@ -1,16 +1,21 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { BrowserMultiFormatReader } from '@zxing/browser';
 import {
+  Ban,
   Barcode,
+  BookOpenCheck,
   Camera,
   FileText,
+  FlaskConical,
   ImageUp,
+  Info,
   Loader2,
   Package,
   Pill,
   Search,
   ShieldAlert,
   Sparkles,
+  Stethoscope,
   StopCircle,
   X,
 } from 'lucide-react';
@@ -22,6 +27,7 @@ import type {
   ScanResponse,
 } from '../types.ts';
 import { isClientGeminiConfigured } from '../utils/clientGemini.ts';
+import { prewarmLeafletFromOcr } from '../utils/leafletCache.ts';
 import { fetchApiJson, StaticHostUnavailableError } from '../utils/safeApiFetch.ts';
 import {
   runStaticHybridSearch,
@@ -256,6 +262,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
         await runGeminiPrescription(base64DataUrl, mimeType);
         return;
       }
+      prewarmLeafletFromOcr(data.ocrResult);
       setScanResult(data);
     } catch (err) {
       if (err instanceof StaticHostUnavailableError) {
@@ -268,6 +275,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
             await runGeminiPrescription(base64DataUrl, mimeType);
             return;
           }
+          prewarmLeafletFromOcr(data.ocrResult);
           setScanResult(data);
           return;
         } catch (clientErr) {
@@ -730,6 +738,114 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
             </div>
           </dl>
 
+          {scanResult.ocrResult.medicalSummary && (
+            <div className="overflow-hidden rounded-2xl border border-teal-200 bg-gradient-to-b from-teal-50/60 to-white dark:border-teal-900/60 dark:from-teal-950/30 dark:to-slate-900">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-teal-100 px-5 py-3.5 dark:border-teal-900/50">
+                <div className="flex items-center gap-2">
+                  <BookOpenCheck className="h-5 w-5 text-teal-700 dark:text-teal-400" />
+                  <h3 className="font-display text-base font-extrabold text-slate-900 dark:text-white">
+                    الملخص الطبي الكامل للدواء
+                  </h3>
+                </div>
+                {scanResult.matchedDrugs[0]?.price_egp !== null && scanResult.matchedDrugs[0]?.price_egp !== undefined ? (
+                  <span className="font-mono-num rounded-xl bg-emerald-600 px-3 py-1 text-xs font-extrabold text-white">
+                    السعر في مصر: {scanResult.matchedDrugs[0].price_egp.toFixed(2)} ج.م
+                  </span>
+                ) : null}
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 p-5 md:grid-cols-2">
+                <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-950/60">
+                  <div className="flex items-center gap-2 text-xs font-bold text-teal-800 dark:text-teal-300">
+                    <FlaskConical className="h-4 w-4" />
+                    <span>المادة الفعالة والتركيز المستنتجان</span>
+                  </div>
+                  <p className="mt-1.5 text-sm font-bold text-slate-900 dark:text-white" dir="ltr">
+                    {scanResult.ocrResult.medicalSummary.activeIngredientAndStrength}
+                  </p>
+                </div>
+
+                {scanResult.ocrResult.medicalSummary.dosageSummary && (
+                  <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-950/60">
+                    <div className="flex items-center gap-2 text-xs font-bold text-sky-800 dark:text-sky-300">
+                      <Info className="h-4 w-4" />
+                      <span>الجرعة المعتادة المرجعية</span>
+                    </div>
+                    <p className="mt-1.5 text-xs leading-6 text-slate-700 dark:text-slate-300">
+                      {scanResult.ocrResult.medicalSummary.dosageSummary}
+                    </p>
+                  </div>
+                )}
+
+                {scanResult.ocrResult.medicalSummary.indications && (
+                  <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-950/60">
+                    <div className="flex items-center gap-2 text-xs font-bold text-teal-800 dark:text-teal-300">
+                      <Stethoscope className="h-4 w-4" />
+                      <span>دواعي الاستعمال</span>
+                    </div>
+                    <p className="mt-1.5 whitespace-pre-line text-xs leading-6 text-slate-700 dark:text-slate-300">
+                      {scanResult.ocrResult.medicalSummary.indications}
+                    </p>
+                  </div>
+                )}
+
+                {scanResult.ocrResult.medicalSummary.sideEffects && (
+                  <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-950/60">
+                    <div className="flex items-center gap-2 text-xs font-bold text-amber-800 dark:text-amber-300">
+                      <ShieldAlert className="h-4 w-4" />
+                      <span>الأعراض الجانبية المحتملة</span>
+                    </div>
+                    <p className="mt-1.5 whitespace-pre-line text-xs leading-6 text-slate-700 dark:text-slate-300">
+                      {scanResult.ocrResult.medicalSummary.sideEffects}
+                    </p>
+                  </div>
+                )}
+
+                {scanResult.ocrResult.medicalSummary.contraindicationsAndWarnings && (
+                  <div className="rounded-xl border border-red-200 bg-red-50/40 p-4 md:col-span-2 dark:border-red-900/50 dark:bg-red-950/20">
+                    <div className="flex items-center gap-2 text-xs font-bold text-red-700 dark:text-red-400">
+                      <Ban className="h-4 w-4" />
+                      <span>موانع الاستخدام والتحذيرات</span>
+                    </div>
+                    <p className="mt-1.5 whitespace-pre-line text-xs leading-6 text-slate-800 dark:text-slate-200">
+                      {scanResult.ocrResult.medicalSummary.contraindicationsAndWarnings}
+                    </p>
+                  </div>
+                )}
+
+                {(() => {
+                  const egyptianAlts = Array.from(
+                    new Set([
+                      ...scanResult.matchedDrugs.flatMap((d) => d.alternatives || []),
+                      ...(scanResult.ocrResult.medicalSummary?.egyptianAlternatives || []),
+                    ])
+                  ).filter(Boolean);
+                  if (egyptianAlts.length === 0) return null;
+                  return (
+                    <div className="rounded-xl border border-slate-200 bg-white p-4 md:col-span-2 dark:border-slate-800 dark:bg-slate-950/60">
+                      <p className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                        البدائل والمثائل المتاحة في مصر (اضغط للبحث عن البديل وسعره):
+                      </p>
+                      <div className="mt-2.5 flex flex-wrap gap-2">
+                        {egyptianAlts.slice(0, 8).map((alt) => (
+                          <button
+                            key={alt}
+                            type="button"
+                            onClick={() => onSearchInCatalog(alt)}
+                            dir="ltr"
+                            className="rounded-lg border border-teal-200 bg-teal-50 px-3 py-1.5 text-xs font-semibold text-teal-800 transition-colors hover:border-teal-600 hover:bg-teal-100 dark:border-teal-800 dark:bg-teal-950/50 dark:text-teal-300"
+                          >
+                            {alt}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })()}
+              </div>
+            </div>
+          )}
+
           {scanResult.ocrResult.extractedText && (
             <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-950">
               <p className="text-xs font-semibold text-slate-500">النص الكامل المستخرج:</p>
@@ -741,7 +857,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
 
           <div>
             <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-              الأدوية المطابقة ({scanResult.matchedDrugs.length + (scanResult.globalDrugs?.length || 0) + (scanResult.aiFallbackDrug ? 1 : 0)})
+              الأدوية المطابقة بالأسعار في مصر ({scanResult.matchedDrugs.length + (scanResult.globalDrugs?.length || 0) + (scanResult.aiFallbackDrug ? 1 : 0)})
             </h3>
             {scanResult.matchedDrugs.length > 0 && (
               <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">

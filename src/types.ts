@@ -59,6 +59,29 @@ export interface DrugFormPayload {
   is_verified: number;
 }
 
+export interface OcrMedicalSummary {
+  activeIngredientAndStrength: string;
+  indications: string;
+  sideEffects: string;
+  contraindicationsAndWarnings: string;
+  dosageSummary?: string;
+  egyptianAlternatives: string[];
+}
+
+export interface DrugLeafletData {
+  scientific_name?: string;
+  active_ingredient?: string;
+  strength?: string;
+  manufacturer?: string;
+  indications: string;
+  dosage_administration: string;
+  side_effects: string;
+  contraindications: string;
+  warnings: string;
+  drug_interactions?: string;
+  cachedAt?: string;
+}
+
 export interface OcrScanResult {
   extractedText: string;
   detectedTradeName: string;
@@ -68,6 +91,7 @@ export interface OcrScanResult {
   detectedBarcode: string;
   searchKeywords: string[];
   confidenceNote: string;
+  medicalSummary?: OcrMedicalSummary;
 }
 
 export interface ScanResponse {
