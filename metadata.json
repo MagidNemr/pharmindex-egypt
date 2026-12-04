@@ -1,0 +1,6 @@
+{
+  "name": "فهرس الدواء المصري - Egyptian Drug Index",
+  "description": "مرجع دوائي مصري تفاعلي (PWA) للبحث عن الأدوية بالاسم والمادة الفعالة والكاميرا والباركود مع مستشار معلومات دوائية ذكي ولوحة إدارة متكاملة.",
+  "requestFramePermissions": ["camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

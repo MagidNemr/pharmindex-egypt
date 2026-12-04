@@ -1,0 +1,877 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { BrowserMultiFormatReader } from '@zxing/browser';
+import {
+  Barcode,
+  Camera,
+  FileText,
+  ImageUp,
+  Loader2,
+  Package,
+  Pill,
+  Search,
+  ShieldAlert,
+  Sparkles,
+  StopCircle,
+} from 'lucide-react';
+import type {
+  Drug,
+  HybridDrugRecord,
+  HybridSearchResponse,
+  PrescriptionScanResponse,
+  ScanResponse,
+} from '../types.ts';
+
+interface ScannerViewProps {
+  initialMode?: ScannerMode;
+  onSelectDrug: (id: number) => void;
+  onSelectHybridDrug: (record: HybridDrugRecord) => void;
+  onSearchInCatalog: (query: string) => void;
+}
+
+type ScannerMode = 'package' | 'prescription';
+
+export const ScannerView: React.FC<ScannerViewProps> = ({
+  initialMode = 'package',
+  onSelectDrug,
+  onSelectHybridDrug,
+  onSearchInCatalog,
+}) => {
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const controlsRef = useRef<{ stop: () => void } | null>(null);
+  const packageFileInputRef = useRef<HTMLInputElement | null>(null);
+  const rxFileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [mode, setMode] = useState<ScannerMode>(initialMode);
+
+  useEffect(() => {
+    setMode(initialMode);
+  }, [initialMode]);
+
+  const [cameraActive, setCameraActive] = useState(false);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [manualBarcode, setManualBarcode] = useState('');
+  const [barcodeMatches, setBarcodeMatches] = useState<Drug[] | null>(null);
+  const [barcodeGlobalMatches, setBarcodeGlobalMatches] = useState<HybridDrugRecord[]>([]);
+  const [barcodeAiFallback, setBarcodeAiFallback] = useState<HybridDrugRecord | null>(null);
+  const [barcodeSearching, setBarcodeSearching] = useState(false);
+
+  const [previewUrl, setPreviewUrl] = useState<string | null>(null);
+  const [ocrLoading, setOcrLoading] = useState(false);
+  const [ocrError, setOcrError] = useState<string | null>(null);
+  const [scanResult, setScanResult] = useState<ScanResponse | null>(null);
+  const [lastBarcodeDecoded, setLastBarcodeDecoded] = useState<string | null>(null);
+
+  // Prescription Reader State
+  const [rxPreviewUrl, setRxPreviewUrl] = useState<string | null>(null);
+  const [rxLoading, setRxLoading] = useState(false);
+  const [rxError, setRxError] = useState<string | null>(null);
+  const [rxResult, setRxResult] = useState<PrescriptionScanResponse | null>(null);
+
+  const stopCamera = () => {
+    try {
+      controlsRef.current?.stop();
+    } catch {
+      // ignore stop error
+    }
+    controlsRef.current = null;
+    if (videoRef.current && videoRef.current.srcObject) {
+      const stream = videoRef.current.srcObject as MediaStream;
+      stream.getTracks().forEach((t) => t.stop());
+      videoRef.current.srcObject = null;
+    }
+    setCameraActive(false);
+  };
+
+  useEffect(() => {
+    return () => {
+      stopCamera();
+    };
+  }, []);
+
+  const lookupBarcodeInDb = async (code: string) => {
+    const clean = code.trim();
+    if (!clean) return;
+    setBarcodeSearching(true);
+    setLastBarcodeDecoded(clean);
+    setManualBarcode(clean);
+    setBarcodeGlobalMatches([]);
+    setBarcodeAiFallback(null);
+    try {
+      const res = await fetch(`/api/hybrid-search?barcode=${encodeURIComponent(clean)}`);
+      const data = (await res.json()) as HybridSearchResponse;
+      setBarcodeMatches(data.localDrugs || []);
+      setBarcodeGlobalMatches(data.globalDrugs || []);
+      setBarcodeAiFallback(data.aiFallbackDrug || null);
+    } catch {
+      setBarcodeMatches([]);
+    } finally {
+      setBarcodeSearching(false);
+    }
+  };
+
+  const startLiveCamera = async () => {
+    setCameraError(null);
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setCameraError('المتصفح الحالي لا يدعم الوصول المباشر للكاميرا. يمكنك رفع صورة مباشرة.');
+      return;
+    }
+
+    try {
+      const reader = new BrowserMultiFormatReader();
+      setCameraActive(true);
+      const controls = await reader.decodeFromConstraints(
+        { video: { facingMode: { ideal: 'environment' } } },
+        videoRef.current!,
+        (result) => {
+          if (result && mode === 'package') {
+            const text = result.getText();
+            if (text && text !== lastBarcodeDecoded) {
+              lookupBarcodeInDb(text);
+            }
+          }
+        }
+      );
+      controlsRef.current = controls;
+    } catch {
+      setCameraActive(false);
+      setCameraError('تعذر تشغيل الكاميرا المباشرة (تأكد من منح إذن الكاميرا للموقع أو استخدم زر رفع الصورة).');
+    }
+  };
+
+  const runGeminiOcr = async (base64DataUrl: string, mimeType: string) => {
+    setOcrLoading(true);
+    setOcrError(null);
+    setScanResult(null);
+    try {
+      const res = await fetch('/api/ai/scan-package', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ imageBase64: base64DataUrl, mimeType }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'فشل تحليل الصورة.');
+      }
+      setScanResult(data as ScanResponse);
+    } catch (err) {
+      setOcrError(err instanceof Error ? err.message : 'تعذر تحليل الصورة بالذكاء الاصطناعي.');
+    } finally {
+      setOcrLoading(false);
+    }
+  };
+
+  const runGeminiPrescription = async (base64DataUrl: string, mimeType: string) => {
+    setRxLoading(true);
+    setRxError(null);
+    setRxResult(null);
+    try {
+      const res = await fetch('/api/ai/read-prescription', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ imageBase64: base64DataUrl, mimeType }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || 'تعذر قراءة الروشتة الطبية.');
+      }
+      setRxResult(data as PrescriptionScanResponse);
+    } catch (err) {
+      setRxError(err instanceof Error ? err.message : 'تعذر تحليل صورة الروشتة بالذكاء الاصطناعي.');
+    } finally {
+      setRxLoading(false);
+    }
+  };
+
+  const captureFromLiveCamera = () => {
+    const video = videoRef.current;
+    if (!video || video.readyState < 2) return;
+
+    const canvas = document.createElement('canvas');
+    const scale = Math.min(1, 1400 / (video.videoWidth || 1280));
+    canvas.width = Math.round((video.videoWidth || 1280) * scale);
+    canvas.height = Math.round((video.videoHeight || 720) * scale);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
+    if (mode === 'prescription') {
+      setRxPreviewUrl(dataUrl);
+      runGeminiPrescription(dataUrl, 'image/jpeg');
+    } else {
+      setPreviewUrl(dataUrl);
+      runGeminiOcr(dataUrl, 'image/jpeg');
+    }
+  };
+
+  const handlePackageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const dataUrl = String(reader.result || '');
+      setPreviewUrl(dataUrl);
+
+      try {
+        const zxingReader = new BrowserMultiFormatReader();
+        const barcodeResult = await zxingReader.decodeFromImageUrl(dataUrl);
+        if (barcodeResult) {
+          lookupBarcodeInDb(barcodeResult.getText());
+        }
+      } catch {
+        // No barcode in uploaded photo — OCR will handle recognition
+      }
+
+      await runGeminiOcr(dataUrl, file.type || 'image/jpeg');
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handlePrescriptionUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onload = async () => {
+      const dataUrl = String(reader.result || '');
+      setRxPreviewUrl(dataUrl);
+      await runGeminiPrescription(dataUrl, file.type || 'image/jpeg');
+    };
+    reader.readAsDataURL(file);
+  };
+
+  return (
+    <div className="space-y-8">
+      {/* Header + Mode Switcher */}
+      <div className="rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+          <div>
+            <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
+              {mode === 'package' ? 'المسح الذكي بالكاميرا والباركود (OCR)' : 'قارئ الروشتات الذكي (AI Prescription Reader)'}
+            </h1>
+            <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-300">
+              {mode === 'package'
+                ? 'وجّه الكاميرا نحو باركود عبوة الدواء لقراءته فوراً، أو صوّر العبوة للتعرف على الدواء وسعره.'
+                : 'صوّر أو ارفع روشتة طبية مكتوبة بخط اليد أو مطبوعة ليقوم الذكاء الاصطناعي باستخراج الأدوية وعرض أسعارها بالجنيه المصري وبدائلها.'}
+            </p>
+          </div>
+
+          <div className="inline-flex shrink-0 rounded-xl bg-slate-100 p-1 dark:bg-slate-950">
+            <button
+              type="button"
+              onClick={() => setMode('package')}
+              className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-bold transition-colors ${
+                mode === 'package'
+                  ? 'bg-white text-teal-800 shadow-xs dark:bg-slate-800 dark:text-teal-300'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+              }`}
+            >
+              <Package className="h-4 w-4" />
+              <span>مسح عبوة أو باركود</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setMode('prescription')}
+              className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-bold transition-colors ${
+                mode === 'prescription'
+                  ? 'bg-white text-teal-800 shadow-xs dark:bg-slate-800 dark:text-teal-300'
+                  : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+              }`}
+            >
+              <FileText className="h-4 w-4" />
+              <span>قارئ الروشتات الذكي</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Camera / Upload Area (Shared live camera, distinct mode panels) */}
+        <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-12">
+          <div className="space-y-4 lg:col-span-7">
+            <div className="relative flex aspect-video items-center justify-center overflow-hidden rounded-2xl border border-slate-200 bg-slate-950 dark:border-slate-800">
+              <video
+                ref={videoRef}
+                playsInline
+                muted
+                className={`h-full w-full object-cover ${cameraActive ? 'block' : 'hidden'}`}
+              />
+              {!cameraActive && (mode === 'prescription' ? rxPreviewUrl : previewUrl) && (
+                <img
+                  src={(mode === 'prescription' ? rxPreviewUrl : previewUrl) || ''}
+                  alt={mode === 'prescription' ? 'معاينة صورة الروشتة' : 'معاينة عبوة الدواء'}
+                  className="h-full w-full object-contain"
+                />
+              )}
+              {!cameraActive && !(mode === 'prescription' ? rxPreviewUrl : previewUrl) && (
+                <div className="p-6 text-center text-slate-400">
+                  {mode === 'prescription' ? (
+                    <FileText className="mx-auto h-10 w-10 text-slate-500" />
+                  ) : (
+                    <Camera className="mx-auto h-10 w-10 text-slate-500" />
+                  )}
+                  <p className="mt-2 text-sm">
+                    {mode === 'prescription'
+                      ? 'اضغط «تشغيل الكاميرا» أو «تصوير / رفع صورة روشتة» للتحليل الفوري'
+                      : 'اضغط «تشغيل الكاميرا» أو «تصوير / رفع صورة عبوة» للبدء'}
+                  </p>
+                </div>
+              )}
+
+              {cameraActive && (
+                <div className="pointer-events-none absolute inset-6 rounded-xl border-2 border-dashed border-teal-400/70" />
+              )}
+            </div>
+
+            {cameraError && (
+              <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+                {cameraError}
+              </p>
+            )}
+
+            <div className="flex flex-wrap gap-3">
+              {!cameraActive ? (
+                <button
+                  type="button"
+                  onClick={startLiveCamera}
+                  className="inline-flex h-11 items-center gap-2 rounded-xl bg-teal-700 px-4 text-xs font-semibold text-white hover:bg-teal-800"
+                >
+                  <Camera className="h-4 w-4" />
+                  <span>تشغيل الكاميرا المباشرة</span>
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={captureFromLiveCamera}
+                    disabled={ocrLoading || rxLoading}
+                    className="inline-flex h-11 items-center gap-2 rounded-xl bg-teal-700 px-4 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-60"
+                  >
+                    {ocrLoading || rxLoading ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Sparkles className="h-4 w-4" />
+                    )}
+                    <span>
+                      {mode === 'prescription' ? 'التقاط وقراءة الروشتة بالذكاء الاصطناعي' : 'التقاط وقراءة العبوة (OCR)'}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={stopCamera}
+                    className="inline-flex h-11 items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                  >
+                    <StopCircle className="h-4 w-4 text-red-600" />
+                    <span>إيقاف الكاميرا</span>
+                  </button>
+                </>
+              )}
+
+              {mode === 'package' ? (
+                <>
+                  <input
+                    ref={packageFileInputRef}
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    onChange={handlePackageUpload}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => packageFileInputRef.current?.click()}
+                    disabled={ocrLoading}
+                    className="inline-flex h-11 items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                  >
+                    <ImageUp className="h-4 w-4 text-teal-700 dark:text-teal-400" />
+                    <span>تصوير / رفع صورة عبوة</span>
+                  </button>
+                </>
+              ) : (
+                <>
+                  <input
+                    ref={rxFileInputRef}
+                    type="file"
+                    accept="image/*"
+                    capture="environment"
+                    onChange={handlePrescriptionUpload}
+                    className="hidden"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => rxFileInputRef.current?.click()}
+                    disabled={rxLoading}
+                    className="inline-flex h-11 items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                  >
+                    <ImageUp className="h-4 w-4 text-teal-700 dark:text-teal-400" />
+                    <span>تصوير / رفع صورة الروشتة</span>
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+
+          {/* Right Column: Barcode Lookup in Package mode OR Prescription Instructions in Rx mode */}
+          <div className="space-y-5 lg:col-span-5">
+            {mode === 'package' ? (
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-5 dark:border-slate-800 dark:bg-slate-950">
+                <div className="flex items-center gap-2">
+                  <Barcode className="h-5 w-5 text-teal-700 dark:text-teal-400" />
+                  <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                    البحث برقم الباركود
+                  </h2>
+                </div>
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                  يُملأ تلقائياً عند التقاط الباركود بالكاميرا، أو يمكنك إدخال الرقم يدوياً:
+                </p>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    lookupBarcodeInDb(manualBarcode);
+                  }}
+                  className="mt-3 flex gap-2"
+                >
+                  <input
+                    type="text"
+                    value={manualBarcode}
+                    onChange={(e) => setManualBarcode(e.target.value)}
+                    placeholder="مثال: 6221234567890"
+                    dir="ltr"
+                    className="font-mono-num h-11 flex-1 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:border-teal-700 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                  />
+                  <button
+                    type="submit"
+                    disabled={barcodeSearching}
+                    className="inline-flex h-11 items-center gap-1.5 rounded-lg bg-slate-900 px-4 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-white dark:text-slate-900"
+                  >
+                    {barcodeSearching ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
+                    <span>بحث</span>
+                  </button>
+                </form>
+
+                {lastBarcodeDecoded && barcodeMatches !== null && (
+                  <div className="mt-4 space-y-2 border-t border-slate-200 pt-3 dark:border-slate-800">
+                    <p className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                      نتيجة الباركود <span className="font-mono-num">{lastBarcodeDecoded}</span>:
+                    </p>
+                    {barcodeMatches.length > 0 && (
+                      <div className="space-y-2">
+                        {barcodeMatches.map((m) => (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => onSelectDrug(m.id)}
+                            className="flex w-full items-center justify-between rounded-lg border border-teal-200 bg-white p-3 text-right hover:bg-teal-50 dark:border-teal-900 dark:bg-slate-900"
+                          >
+                            <div>
+                              <p className="text-sm font-bold text-slate-900 dark:text-white">{m.trade_name_ar}</p>
+                              <p className="text-xs text-slate-500">
+                                {m.trade_name_en} · {m.strength}
+                              </p>
+                            </div>
+                            <span className="font-mono-num text-sm font-bold text-teal-700 dark:text-teal-400">
+                              {m.price_egp !== null ? `${m.price_egp} ج.م` : '—'}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {barcodeGlobalMatches.length > 0 && (
+                      <div className="space-y-2">
+                        <p className="text-[11px] font-semibold text-teal-700 dark:text-teal-400">مطابقة عالمية (OpenFDA):</p>
+                        {barcodeGlobalMatches.map((g) => (
+                          <button
+                            key={g.id}
+                            type="button"
+                            onClick={() => onSelectHybridDrug(g)}
+                            className="flex w-full items-center justify-between rounded-lg border border-slate-200 bg-white p-3 text-right hover:border-teal-600 dark:border-slate-800 dark:bg-slate-900"
+                          >
+                            <div>
+                              <p className="text-sm font-bold text-slate-900 dark:text-white">{g.trade_name_ar}</p>
+                              <p className="text-xs text-slate-500">{g.active_ingredient}</p>
+                            </div>
+                            <span className="text-xs font-semibold text-amber-700">عرض النشرة</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+
+                    {barcodeAiFallback && (
+                      <button
+                        type="button"
+                        onClick={() => onSelectHybridDrug(barcodeAiFallback)}
+                        className="flex w-full items-center justify-between rounded-lg border border-amber-300 bg-amber-50 p-3 text-right dark:border-amber-800 dark:bg-amber-950/40"
+                      >
+                        <div>
+                          <p className="text-sm font-bold text-slate-900 dark:text-white">{barcodeAiFallback.trade_name_ar}</p>
+                          <p className="text-xs text-slate-500">{barcodeAiFallback.active_ingredient}</p>
+                        </div>
+                        <span className="text-xs font-semibold text-teal-700">مرجع ذكي</span>
+                      </button>
+                    )}
+
+                    {barcodeMatches.length === 0 && barcodeGlobalMatches.length === 0 && !barcodeAiFallback && (
+                      <p className="text-xs text-slate-500 dark:text-slate-400">
+                        هذا الباركود غير مسجل في القاعدة المحلية أو OpenFDA. التقط صورة وجه العبوة للتعرف عليه عبر OCR.
+                      </p>
+                    )}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <div className="space-y-4 rounded-xl border border-slate-200 bg-slate-50 p-5 dark:border-slate-800 dark:bg-slate-950">
+                <div className="flex items-center gap-2">
+                  <Sparkles className="h-5 w-5 text-teal-700 dark:text-teal-400" />
+                  <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                    إرشادات قراءة الروشتة بدقة
+                  </h2>
+                </div>
+                <ul className="space-y-2 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                  <li>• صوّر الروشتة في إضاءة جيدة وبشكل عمودي واضح دون اهتزاز.</li>
+                  <li>• يقرأ المحرك الذكي الخط اليدوي والمطبوع ويستخرج أسماء الأدوية والتركيزات.</li>
+                  <li>• تتم مطابقة كل دواء تلقائياً مع القاعدة المصرية لعرض السعر بالجنيه المصري والبدائل.</li>
+                </ul>
+                <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-[11px] leading-relaxed text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
+                  <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>
+                    تنبيه مهم: قراءة الروشتات آلياً أداة مساعدة فقط ولا تغني عن مراجعة الصيدلي للروشتة الورقية الأصلية قبل صرف أي دواء.
+                  </span>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Package OCR Results */}
+      {mode === 'package' && ocrLoading && (
+        <div className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-white p-6 text-sm text-slate-700 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200">
+          <Loader2 className="h-5 w-5 animate-spin text-teal-700" />
+          <span>جاري قراءة النصوص من العبوة ومطابقتها مع قاعدة البيانات...</span>
+        </div>
+      )}
+
+      {mode === 'package' && ocrError && (
+        <div className="rounded-2xl border border-red-200 bg-red-50 p-5 text-sm text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">
+          {ocrError}
+        </div>
+      )}
+
+      {mode === 'package' && scanResult && (
+        <section className="space-y-6 rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
+          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 pb-4 dark:border-slate-800">
+            <div>
+              <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
+                نتائج التعرف على العبوة (OCR)
+              </h2>
+              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{scanResult.ocrResult.confidenceNote}</p>
+            </div>
+            {(scanResult.ocrResult.detectedTradeName || scanResult.ocrResult.detectedActiveIngredient) && (
+              <button
+                type="button"
+                onClick={() =>
+                  onSearchInCatalog(
+                    scanResult.ocrResult.detectedTradeName || scanResult.ocrResult.detectedActiveIngredient
+                  )
+                }
+                className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-white dark:text-slate-900"
+              >
+                بحث في الفهرس عن «{scanResult.ocrResult.detectedTradeName || scanResult.ocrResult.detectedActiveIngredient}»
+              </button>
+            )}
+          </div>
+
+          <dl className="grid grid-cols-1 gap-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
+            <div className="rounded-xl border border-slate-200 p-3.5 dark:border-slate-800">
+              <dt className="text-xs text-slate-500">الاسم التجاري المكتشف</dt>
+              <dd className="mt-1 font-bold text-slate-900 dark:text-white">
+                {scanResult.ocrResult.detectedTradeName || 'غير محدد'}
+              </dd>
+            </div>
+            <div className="rounded-xl border border-slate-200 p-3.5 dark:border-slate-800">
+              <dt className="text-xs text-slate-500">المادة الفعالة</dt>
+              <dd className="mt-1 font-bold text-slate-900 dark:text-white">
+                {scanResult.ocrResult.detectedActiveIngredient || 'غير محدد'}
+              </dd>
+            </div>
+            <div className="rounded-xl border border-slate-200 p-3.5 dark:border-slate-800">
+              <dt className="text-xs text-slate-500">التركيز والشكل</dt>
+              <dd className="mt-1 font-bold text-slate-900 dark:text-white">
+                {[scanResult.ocrResult.detectedStrength, scanResult.ocrResult.detectedDosageForm]
+                  .filter(Boolean)
+                  .join(' · ') || 'غير محدد'}
+              </dd>
+            </div>
+            <div className="rounded-xl border border-slate-200 p-3.5 dark:border-slate-800">
+              <dt className="text-xs text-slate-500">باركود مقروء</dt>
+              <dd className="font-mono-num mt-1 font-bold text-slate-900 dark:text-white" dir="ltr">
+                {scanResult.ocrResult.detectedBarcode || '—'}
+              </dd>
+            </div>
+          </dl>
+
+          {scanResult.ocrResult.extractedText && (
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-950">
+              <p className="text-xs font-semibold text-slate-500">النص الكامل المستخرج:</p>
+              <p className="mt-1.5 whitespace-pre-wrap text-xs leading-relaxed text-slate-700 dark:text-slate-300">
+                {scanResult.ocrResult.extractedText}
+              </p>
+            </div>
+          )}
+
+          <div>
+            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+              الأدوية المطابقة ({scanResult.matchedDrugs.length + (scanResult.globalDrugs?.length || 0) + (scanResult.aiFallbackDrug ? 1 : 0)})
+            </h3>
+            {scanResult.matchedDrugs.length > 0 && (
+              <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {scanResult.matchedDrugs.map((drug) => (
+                  <button
+                    key={drug.id}
+                    type="button"
+                    onClick={() => onSelectDrug(drug.id)}
+                    className="flex items-center justify-between rounded-xl border border-slate-200 p-4 text-right transition-colors hover:border-teal-600 dark:border-slate-800"
+                  >
+                    <div>
+                      <p className="font-bold text-slate-900 dark:text-white">{drug.trade_name_ar}</p>
+                      <p className="text-xs text-slate-500">
+                        {drug.trade_name_en} · {drug.strength} · {drug.dosage_form}
+                      </p>
+                    </div>
+                    <span className="font-mono-num text-sm font-bold text-teal-700 dark:text-teal-400">
+                      {drug.price_egp !== null ? `${drug.price_egp.toFixed(2)} ج.م` : '—'}
+                    </span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {scanResult.globalDrugs && scanResult.globalDrugs.length > 0 && (
+              <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {scanResult.globalDrugs.map((g) => (
+                  <button
+                    key={g.id}
+                    type="button"
+                    onClick={() => onSelectHybridDrug(g)}
+                    className="flex items-center justify-between rounded-xl border border-slate-200 p-4 text-right transition-colors hover:border-teal-600 dark:border-slate-800"
+                  >
+                    <div>
+                      <p className="text-[11px] font-semibold text-teal-700 dark:text-teal-400">{g.sourceLabel}</p>
+                      <p className="font-bold text-slate-900 dark:text-white">{g.trade_name_ar}</p>
+                      <p className="text-xs text-slate-500">{g.active_ingredient}</p>
+                    </div>
+                    <span className="text-xs font-semibold text-amber-700">عرض النشرة</span>
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {scanResult.aiFallbackDrug && (
+              <button
+                type="button"
+                onClick={() => onSelectHybridDrug(scanResult.aiFallbackDrug!)}
+                className="mt-3 flex w-full items-center justify-between rounded-xl border border-amber-300 bg-amber-50 p-4 text-right dark:border-amber-800 dark:bg-amber-950/40"
+              >
+                <div>
+                  <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
+                    {scanResult.aiFallbackDrug.sourceLabel}
+                  </p>
+                  <p className="font-bold text-slate-900 dark:text-white">{scanResult.aiFallbackDrug.trade_name_ar}</p>
+                  <p className="text-xs text-slate-600 dark:text-slate-300">
+                    {scanResult.aiFallbackDrug.active_ingredient}
+                  </p>
+                </div>
+                <span className="text-xs font-semibold text-teal-700 dark:text-teal-400">عرض البطاقة الكاملة</span>
+              </button>
+            )}
+
+            {scanResult.matchedDrugs.length === 0 &&
+              (!scanResult.globalDrugs || scanResult.globalDrugs.length === 0) &&
+              !scanResult.aiFallbackDrug && (
+                <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+                  لم يتم التعرف على دواء مطابق؛ حاول تقريب الكاميرا من اسم الدواء بوضوح.
+                </p>
+              )}
+          </div>
+        </section>
+      )}
+
+      {/* AI Prescription Reader Results */}
+      {mode === 'prescription' && rxLoading && (
+        <div className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-white p-6 text-sm text-slate-700 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200">
+          <Loader2 className="h-5 w-5 animate-spin text-teal-700" />
+          <span>جاري فك خط الروشتة واستخراج الأدوية ومطابقة أسعارها وبدائلها من قاعدة البيانات...</span>
+        </div>
+      )}
+
+      {mode === 'prescription' && rxError && (
+        <div className="rounded-2xl border border-red-200 bg-red-50 p-5 text-sm text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">
+          {rxError}
+        </div>
+      )}
+
+      {mode === 'prescription' && rxResult && (
+        <section className="space-y-6 rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
+          <div className="border-b border-slate-100 pb-4 dark:border-slate-800">
+            <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
+              الأدوية المستخرجة من الروشتة ({rxResult.medications.length})
+            </h2>
+            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{rxResult.confidenceNote}</p>
+          </div>
+
+          {rxResult.extractedText && (
+            <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-950">
+              <p className="text-xs font-semibold text-slate-500">النص المقروء من الروشتة:</p>
+              <p className="mt-1.5 whitespace-pre-wrap text-xs leading-relaxed text-slate-700 dark:text-slate-300">
+                {rxResult.extractedText}
+              </p>
+              {rxResult.doctorNotes && (
+                <p className="mt-2 border-t border-slate-200 pt-2 text-xs text-teal-700 dark:border-slate-800 dark:text-teal-400">
+                  <strong>ملاحظات الروشتة:</strong> {rxResult.doctorNotes}
+                </p>
+              )}
+            </div>
+          )}
+
+          {rxResult.medications.length === 0 ? (
+            <div className="rounded-xl border border-slate-200 p-6 text-center text-sm text-slate-500 dark:border-slate-800 dark:text-slate-400">
+              لم يتضح أي اسم دواء في هذه الصورة؛ جرب التقاط صورة أقرب وأكثر وضوحاً للروشتة.
+            </div>
+          ) : (
+            <div className="space-y-4">
+              {rxResult.medications.map((med, index) => {
+                const altNames = Array.from(
+                  new Set([
+                    ...med.extracted.suggestedAlternatives,
+                    ...med.localMatches.flatMap((m) => m.alternatives || []),
+                  ])
+                ).filter(Boolean);
+
+                return (
+                  <div
+                    key={`${med.extracted.rawName}-${index}`}
+                    className="rounded-2xl border border-slate-200 bg-slate-50/70 p-5 dark:border-slate-800 dark:bg-slate-950"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="flex items-start gap-3">
+                        <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-teal-700 dark:bg-teal-950 dark:text-teal-400">
+                          <Pill className="h-5 w-5" />
+                        </div>
+                        <div>
+                          <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                            {med.extracted.normalizedNameAr}
+                          </h3>
+                          <p className="font-mono-num text-xs text-slate-500" dir="ltr">
+                            {med.extracted.normalizedNameEn}
+                            {med.extracted.rawName && med.extracted.rawName !== med.extracted.normalizedNameEn
+                              ? ` (المكتوب: ${med.extracted.rawName})`
+                              : ''}
+                          </p>
+                          {(med.extracted.strengthOrDose ||
+                            med.extracted.dosageForm ||
+                            med.extracted.frequencyNote) && (
+                            <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
+                              {[med.extracted.strengthOrDose, med.extracted.dosageForm, med.extracted.frequencyNote]
+                                .filter(Boolean)
+                                .join(' · ')}
+                            </p>
+                          )}
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onSearchInCatalog(med.extracted.normalizedNameEn || med.extracted.normalizedNameAr)
+                        }
+                        className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                      >
+                        بحث في الفهرس
+                      </button>
+                    </div>
+
+                    {/* Matched Egyptian DB products */}
+                    {med.localMatches.length > 0 && (
+                      <div className="mt-4 space-y-2">
+                        <p className="text-xs font-semibold text-teal-700 dark:text-teal-400">
+                          الأسعار المسجلة في القاعدة المصرية:
+                        </p>
+                        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                          {med.localMatches.map((local) => (
+                            <button
+                              key={local.id}
+                              type="button"
+                              onClick={() => onSelectDrug(local.id)}
+                              className="flex items-center justify-between rounded-xl border border-teal-200 bg-white p-3.5 text-right transition-colors hover:border-teal-600 dark:border-teal-900 dark:bg-slate-900"
+                            >
+                              <div>
+                                <p className="text-sm font-bold text-slate-900 dark:text-white">{local.trade_name_ar}</p>
+                                <p className="text-xs text-slate-500">
+                                  {local.trade_name_en} · {local.dosage_form}
+                                </p>
+                              </div>
+                              <div className="text-left">
+                                {local.price_egp !== null ? (
+                                  <span className="font-mono-num text-sm font-bold text-teal-700 dark:text-teal-400">
+                                    {local.price_egp.toFixed(2)} ج.م
+                                  </span>
+                                ) : (
+                                  <span className="text-xs text-slate-400">قيد التحديث</span>
+                                )}
+                              </div>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Fallback AI Info when not in Local DB */}
+                    {med.localMatches.length === 0 && med.fallbackInfo && (
+                      <button
+                        type="button"
+                        onClick={() => onSelectHybridDrug(med.fallbackInfo!)}
+                        className="mt-4 flex w-full items-center justify-between rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-right dark:border-amber-800 dark:bg-amber-950/40"
+                      >
+                        <div>
+                          <p className="text-xs font-bold text-slate-900 dark:text-white">
+                            {med.fallbackInfo.trade_name_ar} ({med.fallbackInfo.active_ingredient})
+                          </p>
+                          <p className="text-[11px] text-amber-800 dark:text-amber-300">
+                            غير مسجل محلياً — اضغط لعرض البطاقة العلمية المرجعية
+                          </p>
+                        </div>
+                        <span className="text-xs font-semibold text-teal-700 dark:text-teal-400">عرض التفاصيل</span>
+                      </button>
+                    )}
+
+                    {/* Clickable Alternatives */}
+                    {altNames.length > 0 && (
+                      <div className="mt-4 border-t border-slate-200 pt-3 dark:border-slate-800">
+                        <p className="mb-1.5 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                          البدائل المقترحة (اضغط للبحث الفوري عن البديل وسعره):
+                        </p>
+                        <div className="flex flex-wrap gap-1.5">
+                          {altNames.slice(0, 6).map((alt) => (
+                            <button
+                              key={alt}
+                              type="button"
+                              onClick={() => onSearchInCatalog(alt)}
+                              dir="ltr"
+                              className="rounded-lg border border-slate-200 bg-white px-3 py-1 text-xs font-semibold text-teal-700 hover:border-teal-600 hover:bg-teal-50 dark:border-slate-700 dark:bg-slate-900 dark:text-teal-400"
+                            >
+                              {alt}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      )}
+    </div>
+  );
+};

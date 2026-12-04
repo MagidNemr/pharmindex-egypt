@@ -1,0 +1,135 @@
+import type { Drug } from '../src/types.ts';
+
+export function normalizeSearchText(input: string): string {
+  return input
+    .toLowerCase()
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '') // Strip Arabic diacritics & tatweel
+    .replace(/[أإآٱ]/g, 'ا') // Normalize Alef forms
+    .replace(/ة/g, 'ه') // Normalize Ta Marbuta -> Ha
+    .replace(/[ىئ]/g, 'ي') // Normalize Alef Maksura & Ya Hamza -> Ya
+    .replace(/ؤ/g, 'و') // Normalize Waw Hamza -> Waw
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function levenshteinDistance(a: string, b: string): number {
+  const m = a.length;
+  const n = b.length;
+  if (m === 0) return n;
+  if (n === 0) return m;
+
+  let prev = new Array<number>(n + 1);
+  let curr = new Array<number>(n + 1);
+
+  for (let j = 0; j <= n; j++) prev[j] = j;
+
+  for (let i = 1; i <= m; i++) {
+    curr[0] = i;
+    const ca = a.charCodeAt(i - 1);
+    for (let j = 1; j <= n; j++) {
+      const cost = ca === b.charCodeAt(j - 1) ? 0 : 1;
+      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+    }
+    const tmp = prev;
+    prev = curr;
+    curr = tmp;
+  }
+
+  return prev[n];
+}
+
+function similarityRatio(a: string, b: string): number {
+  if (!a || !b) return 0;
+  if (a === b) return 1;
+  if (b.includes(a)) {
+    return b.startsWith(a) ? 0.94 : 0.86;
+  }
+  const dist = levenshteinDistance(a, b);
+  const maxLen = Math.max(a.length, b.length);
+  return Math.max(0, 1 - dist / maxLen);
+}
+
+export function drugMatchesNormalizedTokens(drug: Drug, rawQuery: string): boolean {
+  const normQ = normalizeSearchText(rawQuery);
+  if (!normQ) return true;
+  const tokens = normQ.split(' ').filter(Boolean).slice(0, 5);
+
+  const haystack = normalizeSearchText(
+    [
+      drug.trade_name_ar,
+      drug.trade_name_en,
+      drug.scientific_name,
+      drug.active_ingredient,
+      drug.strength,
+      drug.dosage_form,
+      drug.manufacturer,
+      drug.therapeutic_class,
+      drug.barcode,
+      ...(drug.alternatives || []),
+    ].join(' ')
+  );
+
+  return tokens.every((tok) => haystack.includes(tok));
+}
+
+export function scoreDrugFuzzySimilarity(drug: Drug, rawQuery: string): number {
+  const normQ = normalizeSearchText(rawQuery);
+  if (!normQ) return 0;
+
+  const qTokens = normQ.split(' ').filter((t) => t.length >= 2);
+  const primaryFields = [
+    normalizeSearchText(drug.trade_name_ar),
+    normalizeSearchText(drug.trade_name_en),
+    normalizeSearchText(drug.active_ingredient),
+    normalizeSearchText(drug.scientific_name),
+  ].filter(Boolean);
+
+  let bestScore = 0;
+
+  for (const field of primaryFields) {
+    // Full string comparison (high weight on trade names)
+    const fullRatio = similarityRatio(normQ, field);
+    if (fullRatio > bestScore) bestScore = fullRatio;
+
+    // Word-by-word comparison (useful when brand has strength e.g. "Panadol Extra" vs "Pnadol")
+    const fieldWords = field.split(' ').filter((w) => w.length >= 2);
+    for (const fw of fieldWords) {
+      const wholeWordToQuery = similarityRatio(normQ, fw);
+      if (wholeWordToQuery > bestScore) bestScore = wholeWordToQuery;
+
+      for (const qt of qTokens) {
+        const tokScore = similarityRatio(qt, fw);
+        if (tokScore > bestScore) bestScore = tokScore;
+      }
+    }
+  }
+
+  return bestScore;
+}
+
+export function findClosestFuzzyDrugs(allDrugs: Drug[], rawQuery: string, limit = 3): Drug[] {
+  const normQ = normalizeSearchText(rawQuery);
+  if (normQ.length < 2) return [];
+
+  const scored = allDrugs
+    .map((drug) => ({
+      drug,
+      score: scoreDrugFuzzySimilarity(drug, rawQuery),
+    }))
+    .filter((entry) => entry.score >= 0.45)
+    .sort((a, b) => b.score - a.score || b.drug.is_verified - a.drug.is_verified);
+
+  const unique: Drug[] = [];
+  const seenKeys = new Set<string>();
+  for (const entry of scored) {
+    const key = `${normalizeSearchText(entry.drug.trade_name_en)}|${normalizeSearchText(entry.drug.trade_name_ar)}`;
+    if (!seenKeys.has(key)) {
+      seenKeys.add(key);
+      unique.push(entry.drug);
+    }
+    if (unique.length >= limit) break;
+  }
+
+  return unique;
+}

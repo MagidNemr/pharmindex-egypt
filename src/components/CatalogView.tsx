@@ -1,0 +1,1022 @@
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowLeftRight,
+  Baby,
+  Bell,
+  BellOff,
+  BellRing,
+  Building2,
+  Camera,
+  Clock,
+  FileText,
+  Globe,
+  Heart,
+  MapPin,
+  Pill,
+  RotateCcw,
+  ScanBarcode,
+  Search,
+  Share2,
+  ShieldAlert,
+  ShieldCheck,
+  Sparkles,
+  X,
+} from 'lucide-react';
+import type { Drug, HybridDrugRecord, MonetizationSettings, PillReminder } from '../types.ts';
+import { formatRemainingAr } from '../utils/pillReminder.ts';
+import { buildWhatsAppDrugShareUrl } from '../utils/shareDrug.ts';
+import { AdSlot } from './AdSlot.tsx';
+import { DrugVisual, classifyDosageForm } from './DrugVisual.tsx';
+import { MobileInstallBanner } from './MobileInstallBanner.tsx';
+
+interface CatalogViewProps {
+  drugs: Drug[];
+  didYouMeanDrugs: Drug[];
+  globalDrugs: HybridDrugRecord[];
+  aiFallbackDrug: HybridDrugRecord | null;
+  hybridNotices: string[];
+  loading: boolean;
+  globalSearching: boolean;
+  error: string | null;
+  searchQuery: string;
+  onSearchChange: (q: string) => void;
+  dosageFormFilter: string;
+  onDosageFormChange: (form: string) => void;
+  manufacturerFilter: string;
+  onManufacturerChange: (mfg: string) => void;
+  dosageForms: string[];
+  manufacturers: string[];
+  favoriteIds: number[];
+  showFavoritesOnly: boolean;
+  onToggleFavoritesFilter: () => void;
+  onShowAllDrugs: () => void;
+  onToggleFavorite: (id: number) => void;
+  reminders: Record<number, PillReminder>;
+  onSetReminder: (drug: Drug, intervalHours: number) => void;
+  onCancelReminder: (drugId: number) => void;
+  onSelectDrug: (id: number) => void;
+  onSelectHybridDrug: (record: HybridDrugRecord) => void;
+  onForceGlobalSearch: () => void;
+  onOpenScanner: () => void;
+  onOpenPrescriptionReader: () => void;
+  onOpenPediatricCalculator: () => void;
+  onOpenInteractionChecker: () => void;
+  onOpenPwaGuide: () => void;
+  onResetFilters: () => void;
+  monetization: Omit<MonetizationSettings, 'admob_app_id' | 'admob_banner_unit_id' | 'updated_at'>;
+}
+
+function getDosageBadgeStyle(form: string): string {
+  const category = classifyDosageForm(form);
+  switch (category) {
+    case 'capsules':
+      return 'bg-orange-600/95 text-white';
+    case 'syrup':
+      return 'bg-emerald-600/95 text-white';
+    case 'injection':
+      return 'bg-purple-600/95 text-white';
+    case 'topical':
+      return 'bg-teal-600/95 text-white';
+    case 'drops_spray':
+      return 'bg-sky-600/95 text-white';
+    default:
+      return 'bg-blue-600/95 text-white';
+  }
+}
+
+export const CatalogView: React.FC<CatalogViewProps> = ({
+  drugs,
+  didYouMeanDrugs,
+  globalDrugs,
+  aiFallbackDrug,
+  hybridNotices,
+  loading,
+  globalSearching,
+  error,
+  searchQuery,
+  onSearchChange,
+  dosageFormFilter,
+  onDosageFormChange,
+  manufacturerFilter,
+  onManufacturerChange,
+  dosageForms,
+  manufacturers,
+  favoriteIds,
+  showFavoritesOnly,
+  onToggleFavoritesFilter,
+  onShowAllDrugs,
+  onToggleFavorite,
+  reminders,
+  onSetReminder,
+  onCancelReminder,
+  onSelectDrug,
+  onSelectHybridDrug,
+  onForceGlobalSearch,
+  onOpenScanner,
+  onOpenPrescriptionReader,
+  onOpenPediatricCalculator,
+  onOpenInteractionChecker,
+  onOpenPwaGuide,
+  onResetFilters,
+  monetization,
+}) => {
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const resultsRef = useRef<HTMLDivElement | null>(null);
+  const [openReminderDrugId, setOpenReminderDrugId] = useState<number | null>(null);
+  const [openAltsDrugId, setOpenAltsDrugId] = useState<number | null>(null);
+  const [showCheapestModal, setShowCheapestModal] = useState(false);
+  const [altSearchTerm, setAltSearchTerm] = useState('');
+
+  const favoriteSet = useMemo(() => new Set(favoriteIds), [favoriteIds]);
+  const displayedLocalDrugs = useMemo(
+    () => (showFavoritesOnly ? drugs.filter((d) => favoriteSet.has(d.id)) : drugs),
+    [drugs, showFavoritesOnly, favoriteSet]
+  );
+
+  const cheapestSuggestions = useMemo(() => {
+    const q = altSearchTerm.trim().toLowerCase();
+    const list = q
+      ? drugs.filter(
+          (d) =>
+            d.trade_name_ar.toLowerCase().includes(q) ||
+            d.trade_name_en.toLowerCase().includes(q) ||
+            d.active_ingredient.toLowerCase().includes(q) ||
+            (d.alternatives || []).some((a) => a.toLowerCase().includes(q))
+        )
+      : drugs.filter((d) => d.price_egp !== null);
+    return [...list]
+      .sort((a, b) => (a.price_egp ?? 99999) - (b.price_egp ?? 99999))
+      .slice(0, 8);
+  }, [drugs, altSearchTerm]);
+
+  const hasActiveFilters = Boolean(
+    searchQuery.trim() || dosageFormFilter !== 'all' || manufacturerFilter !== 'all' || showFavoritesOnly
+  );
+  const quickForms = useMemo(() => ['all', ...dosageForms.slice(0, 6)], [dosageForms]);
+  const totalCount = displayedLocalDrugs.length + globalDrugs.length + (aiFallbackDrug ? 1 : 0);
+
+  const shareOrigin = typeof window !== 'undefined' ? window.location.origin : '';
+  const appShareMessage = `اكتشف تطبيق «فهرس الدواء المصري - الدليل الصيدلاني الذكي» لمعرفة أسعار الأدوية المحدثة، البدائل، قارئ الروشتات بالذكاء الاصطناعي، ومنبه الجرعات:\n${shareOrigin}`;
+  const shareWhatsAppUrl = `https://wa.me/?text=${encodeURIComponent(appShareMessage)}`;
+  const shareFacebookUrl = `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(
+    shareOrigin || 'https://magid-nemr.blogspot.com/'
+  )}`;
+  const nearestPharmacyUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent('أقرب صيدلية مفتوحة مني')}`;
+
+  return (
+    <div className="space-y-7">
+      {/* Smart Mobile Install Banner */}
+      <MobileInstallBanner onOpenGuide={onOpenPwaGuide} />
+
+      {/* Top Responsive Ad Banner (Admin Controlled) */}
+      <AdSlot
+        enabled={monetization.ads_enabled}
+        clientId={monetization.adsense_client_id}
+        slotId={monetization.adsense_slot_home}
+        label="إعلان أعلى الفهرس"
+      />
+
+      {/* 1. Luxury Emerald-Gold-Blue Glassmorphism Hero + Floating Search Bar */}
+      <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-emerald-950 via-teal-900 to-sky-900 p-5 text-white shadow-xl sm:p-8 lg:p-10">
+        {/* Ambient Luxury Gradient Orbs */}
+        <div className="pointer-events-none absolute -top-20 -right-20 h-64 w-64 rounded-full bg-emerald-400/20 blur-3xl" />
+        <div className="pointer-events-none absolute -bottom-24 left-10 h-64 w-64 rounded-full bg-amber-400/20 blur-3xl" />
+        <div className="pointer-events-none absolute top-1/3 left-1/4 h-48 w-48 rounded-full bg-sky-400/15 blur-3xl" />
+
+        {/* Glassmorphism Container */}
+        <div className="relative rounded-2xl border border-white/15 bg-white/10 p-5 backdrop-blur-md sm:p-7">
+          <div className="flex flex-col items-start justify-between gap-4 lg:flex-row lg:items-center">
+            <div className="max-w-3xl">
+              <p className="text-xs font-bold tracking-wide text-amber-300">
+                فهرس الدواء المصري · الدليل الصيدلاني الذكي
+              </p>
+              <h1 className="font-display mt-2 text-2xl font-extrabold leading-snug text-white sm:text-3xl lg:text-4xl [text-wrap:balance]">
+                اعرف سعر الدواء، البدائل، وتعارضاته في ثوانٍ
+              </h1>
+              <p className="mt-2 max-w-2xl text-xs leading-relaxed text-teal-100 sm:text-sm">
+                محرك بحث ذكي يصحح الأخطاء الإملائية ويوحّد الحروف العربية، مدعوم بـ OpenFDA وقارئ الروشتات ومنبه مواعيد الجرعات.
+              </p>
+            </div>
+
+            <div className="hidden lg:flex items-center gap-3 rounded-2xl border border-amber-300/25 bg-white/10 px-4 py-3 backdrop-blur-sm">
+              <img src="/pwa-192x192.png" alt="شعار فهرس الدواء" className="h-12 w-12 rounded-xl shadow-md" />
+              <div className="text-right">
+                <p className="font-display text-sm font-extrabold text-white">أدوية مصر والعالم</p>
+                <p className="text-[11px] text-amber-200">تحديث مستمر بالأسعار المصرية</p>
+              </div>
+            </div>
+          </div>
+
+          {/* Elevated Floating Search Bar */}
+          <div className="mt-6 flex flex-col gap-3 rounded-2xl bg-white p-2 shadow-2xl shadow-emerald-950/40 ring-1 ring-white/50 sm:flex-row sm:items-center dark:bg-slate-900 dark:ring-slate-700">
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute right-3.5 top-1/2 h-5 w-5 -translate-y-1/2 text-teal-700 dark:text-teal-400" />
+              <input
+                ref={searchInputRef}
+                type="search"
+                value={searchQuery}
+                onChange={(e) => onSearchChange(e.target.value)}
+                placeholder="ابحث باسم الدواء عربي/إنجليزي أو المادة الفعالة (مثال: بانادول، اوجمنتين، Concor)..."
+                aria-label="ابحث عن دواء"
+                className="h-12 w-full rounded-xl bg-transparent pr-11 pl-4 text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none dark:text-white"
+              />
+            </div>
+
+            <button
+              type="button"
+              onClick={onOpenScanner}
+              className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-emerald-700 via-teal-700 to-sky-700 px-5 text-xs font-bold text-white shadow-md transition-transform hover:scale-[1.01] active:scale-[0.98] whitespace-nowrap shrink-0 sm:text-sm"
+            >
+              <Camera className="h-4 w-4 text-amber-300" />
+              <ScanBarcode className="h-4 w-4" />
+              <span>كاميرا وباركود</span>
+            </button>
+          </div>
+
+          {/* Share & Trust Row */}
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-[11px] text-teal-100/90">
+            <div className="flex items-center gap-1.5">
+              <ShieldCheck className="h-4 w-4 shrink-0 text-amber-300" />
+              <span>بيانات مرجعية مجانية · يتطلب صرف العلاج مراجعة الصيدلي أو الطبيب</span>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="font-semibold text-white">شارك التطبيق:</span>
+              <a
+                href={shareWhatsAppUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 rounded-lg bg-white/15 px-2.5 py-1 font-bold text-white backdrop-blur-xs transition-colors hover:bg-emerald-500/80"
+              >
+                <Share2 className="h-3 w-3" />
+                <span>واتساب</span>
+              </a>
+              <a
+                href={shareFacebookUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 rounded-lg bg-white/15 px-2.5 py-1 font-bold text-white backdrop-blur-xs transition-colors hover:bg-sky-500/80"
+              >
+                <Share2 className="h-3 w-3" />
+                <span>فيسبوك</span>
+              </a>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {/* 2. Quick Action Cards Grid (2 per row mobile, 3 per row desktop) */}
+      <section aria-label="الوصول السريع للخدمات الذكية">
+        <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3">
+          {/* Card 1: AI Prescription Reader */}
+          <button
+            type="button"
+            onClick={onOpenPrescriptionReader}
+            className="group flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-4 text-right shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-teal-500/60 hover:shadow-md active:scale-[0.98] sm:p-5 dark:border-slate-800 dark:bg-slate-900"
+          >
+            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-700 text-white shadow-sm">
+              <FileText className="h-5 w-5" />
+            </div>
+            <div className="mt-3.5">
+              <h2 className="font-display text-sm font-extrabold text-slate-900 group-hover:text-teal-700 sm:text-base dark:text-white dark:group-hover:text-teal-400">
+                قارئ الروشتات بالذكاء الاصطناعي
+              </h2>
+              <p className="mt-1 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+                صوّر الروشتة لقراءة الأدوية وأسعارها وبدائلها فوراً
+              </p>
+            </div>
+          </button>
+
+          {/* Card 2: Alternatives & Cheapest Generic */}
+          <button
+            type="button"
+            onClick={() => setShowCheapestModal(true)}
+            className="group flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-4 text-right shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-amber-500/60 hover:shadow-md active:scale-[0.98] sm:p-5 dark:border-slate-800 dark:bg-slate-900"
+          >
+            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-amber-500 to-orange-600 text-white shadow-sm">
+              <ArrowLeftRight className="h-5 w-5" />
+            </div>
+            <div className="mt-3.5">
+              <h2 className="font-display text-sm font-extrabold text-slate-900 group-hover:text-amber-700 sm:text-base dark:text-white dark:group-hover:text-amber-400">
+                البدائل وأرخص مثيل
+              </h2>
+              <p className="mt-1 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+                قارن المثائل بنفس المادة الفعالة واكتشف أقل سعر
+              </p>
+            </div>
+          </button>
+
+          {/* Card 3: Pill Reminder */}
+          <button
+            type="button"
+            onClick={() => {
+              if (!showFavoritesOnly) onToggleFavoritesFilter();
+              setTimeout(() => {
+                resultsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }, 120);
+            }}
+            className="group flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-4 text-right shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-sky-500/60 hover:shadow-md active:scale-[0.98] sm:p-5 dark:border-slate-800 dark:bg-slate-900"
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-sky-500 to-blue-700 text-white shadow-sm">
+                <BellRing className="h-5 w-5" />
+              </div>
+              {Object.keys(reminders).length > 0 && (
+                <span className="font-mono-num text-xs font-bold text-sky-700 dark:text-sky-400">
+                  {Object.keys(reminders).length} نشط
+                </span>
+              )}
+            </div>
+            <div className="mt-3.5">
+              <h2 className="font-display text-sm font-extrabold text-slate-900 group-hover:text-sky-700 sm:text-base dark:text-white dark:group-hover:text-sky-400">
+                منبّه مواعيد الجرعات
+              </h2>
+              <p className="mt-1 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+                تذكير صوتي كل 8 أو 12 أو 24 ساعة لأدويتك المحفوظة
+              </p>
+            </div>
+          </button>
+
+          {/* Card 4: Pediatric Weight-Based Calculator */}
+          <button
+            type="button"
+            onClick={onOpenPediatricCalculator}
+            className="group flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-4 text-right shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-rose-500/60 hover:shadow-md active:scale-[0.98] sm:p-5 dark:border-slate-800 dark:bg-slate-900"
+          >
+            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-rose-500 to-pink-700 text-white shadow-sm">
+              <Baby className="h-5 w-5" />
+            </div>
+            <div className="mt-3.5">
+              <h2 className="font-display text-sm font-extrabold text-slate-900 group-hover:text-rose-700 sm:text-base dark:text-white dark:group-hover:text-rose-400">
+                حاسبة جرعات الأطفال
+              </h2>
+              <p className="mt-1 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+                حساب الجرعة الاسترشادية بالمليلتر حسب وزن الطفل
+              </p>
+            </div>
+          </button>
+
+          {/* Card 5: Drug-Drug Interaction Checker */}
+          <button
+            type="button"
+            onClick={onOpenInteractionChecker}
+            className="group flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-4 text-right shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-red-500/60 hover:shadow-md active:scale-[0.98] sm:p-5 dark:border-slate-800 dark:bg-slate-900"
+          >
+            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-red-500 to-rose-700 text-white shadow-sm">
+              <ShieldAlert className="h-5 w-5" />
+            </div>
+            <div className="mt-3.5">
+              <h2 className="font-display text-sm font-extrabold text-slate-900 group-hover:text-red-700 sm:text-base dark:text-white dark:group-hover:text-red-400">
+                فحص تعارض الأدوية
+              </h2>
+              <p className="mt-1 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+                اكتشف التداخلات الدوائية ودرجة الخطورة بين دواءين
+              </p>
+            </div>
+          </button>
+
+          {/* Card 6: Nearest Pharmacy Google Maps */}
+          <a
+            href={nearestPharmacyUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="group flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-4 text-right shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-emerald-500/60 hover:shadow-md active:scale-[0.98] sm:p-5 dark:border-slate-800 dark:bg-slate-900"
+          >
+            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-teal-600 to-cyan-700 text-white shadow-sm">
+              <MapPin className="h-5 w-5" />
+            </div>
+            <div className="mt-3.5">
+              <h2 className="font-display text-sm font-extrabold text-slate-900 group-hover:text-teal-700 sm:text-base dark:text-white dark:group-hover:text-teal-400">
+                أقرب صيدلية مني
+              </h2>
+              <p className="mt-1 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+                افتح خرائط جوجل لعرض أقرب الصيدليات المفتوحة الآن
+              </p>
+            </div>
+          </a>
+        </div>
+      </section>
+
+      {/* Filter Bar */}
+      <section
+        ref={resultsRef}
+        aria-label="تصفية النتائج"
+        className="flex flex-col gap-4 border-b border-slate-200 pb-5 md:flex-row md:items-center md:justify-between dark:border-slate-800"
+      >
+        <div className="flex flex-wrap items-center gap-1.5 rounded-xl bg-slate-100 p-1 dark:bg-slate-900">
+          {quickForms.map((form) => {
+            const active = dosageFormFilter === form;
+            return (
+              <button
+                key={form}
+                type="button"
+                onClick={() => onDosageFormChange(form)}
+                className={`rounded-lg px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 min-h-[36px] ${
+                  active
+                    ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
+                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                }`}
+              >
+                {form === 'all' ? 'جميع الأشكال الدوائية' : form}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3">
+          <button
+            type="button"
+            onClick={() => (showFavoritesOnly ? onShowAllDrugs() : onToggleFavoritesFilter())}
+            className={`inline-flex h-10 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors ${
+              showFavoritesOnly
+                ? 'border-rose-500 bg-rose-50 text-rose-700 dark:border-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
+            }`}
+          >
+            <Heart
+              className={`h-3.5 w-3.5 ${showFavoritesOnly || favoriteIds.length > 0 ? 'fill-rose-500 text-rose-500' : ''}`}
+            />
+            <span>أدويتي</span>
+            <span className="font-mono-num">({favoriteIds.length})</span>
+          </button>
+
+          <div className="flex items-center gap-2">
+            <Building2 className="h-4 w-4 text-slate-400" />
+            <select
+              value={manufacturerFilter}
+              onChange={(e) => onManufacturerChange(e.target.value)}
+              aria-label="تصفية حسب الشركة المصنعة"
+              className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 focus:border-teal-700 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+            >
+              <option value="all">كل الشركات المصنعة</option>
+              {manufacturers.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {searchQuery.trim().length >= 2 && (
+            <button
+              type="button"
+              onClick={onForceGlobalSearch}
+              disabled={globalSearching}
+              className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-teal-700/30 bg-teal-50 px-3 text-xs font-semibold text-teal-800 hover:bg-teal-100 disabled:opacity-60 dark:border-teal-700 dark:bg-teal-950/60 dark:text-teal-300"
+            >
+              <Globe className="h-3.5 w-3.5" />
+              <span>{globalSearching ? 'جاري البحث عالمياً...' : 'توسيع البحث في OpenFDA و RxNorm'}</span>
+            </button>
+          )}
+
+          {hasActiveFilters && (
+            <button
+              type="button"
+              onClick={onResetFilters}
+              className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              <span>إعادة ضبط</span>
+            </button>
+          )}
+        </div>
+      </section>
+
+      {/* Smart Fuzzy Search / Did You Mean Suggestion Banner */}
+      {!loading && didYouMeanDrugs.length > 0 && (
+        <section
+          aria-label="التصحيح التلقائي الذكي"
+          className="rounded-2xl border border-amber-300 bg-amber-50/90 p-5 shadow-xs dark:border-amber-800 dark:bg-amber-950/40"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="font-display text-base font-extrabold text-amber-950 dark:text-amber-200">
+                هل تقصد: <span className="text-teal-800 dark:text-teal-300">{didYouMeanDrugs[0].trade_name_ar}</span>؟
+              </p>
+              <p className="mt-0.5 text-xs text-amber-800 dark:text-amber-300">
+                لم نجد تطابقاً تاماً لـ «{searchQuery}» — إليك أقرب {didYouMeanDrugs.length} أدوية مشابهة:
+              </p>
+            </div>
+            {globalDrugs.length === 0 && !aiFallbackDrug && (
+              <button
+                type="button"
+                onClick={onForceGlobalSearch}
+                disabled={globalSearching}
+                className="rounded-lg border border-amber-400 bg-white px-3 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100 dark:border-amber-700 dark:bg-slate-900 dark:text-amber-200"
+              >
+                بحث عالمي عن «{searchQuery}»
+              </button>
+            )}
+          </div>
+
+          <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
+            {didYouMeanDrugs.map((item) => (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onSelectDrug(item.id)}
+                className="flex items-center justify-between gap-3 rounded-xl border border-amber-200 bg-white p-3.5 text-right transition-colors hover:border-teal-600 dark:border-amber-900/70 dark:bg-slate-900"
+              >
+                <div className="min-w-0">
+                  <p className="truncate font-display text-sm font-bold text-slate-900 dark:text-white">
+                    {item.trade_name_ar}
+                  </p>
+                  <p className="truncate font-mono-num text-[11px] text-slate-500" dir="ltr">
+                    {item.trade_name_en}
+                  </p>
+                  <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">{item.active_ingredient}</p>
+                </div>
+                <div className="shrink-0 text-left">
+                  {item.price_egp !== null ? (
+                    <span className="font-mono-num text-sm font-bold text-teal-700 dark:text-teal-400">
+                      {item.price_egp.toFixed(2)} ج.م
+                    </span>
+                  ) : (
+                    <span className="text-[11px] text-slate-400">التفاصيل</span>
+                  )}
+                </div>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Hybrid Notices */}
+      {hybridNotices.map((notice, idx) => (
+        <div
+          key={idx}
+          className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs leading-relaxed text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200"
+        >
+          {notice}
+        </div>
+      ))}
+
+      {/* Results Header */}
+      <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+        <span>
+          {showFavoritesOnly ? 'قائمة أدويتي المحفوظة: ' : 'النتائج المعروضة: '}
+          <strong className="font-mono-num text-slate-900 dark:text-white">{totalCount}</strong> مستحضر دوائي
+        </span>
+        <span>اضغط على أي دواء لعرض النشرة الكاملة والبدائل</span>
+      </div>
+
+      {error && (
+        <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-200">
+          {error}
+        </div>
+      )}
+
+      {loading ? (
+        <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+          {[1, 2, 3, 4, 5, 6].map((n) => (
+            <div
+              key={n}
+              className="h-84 animate-pulse rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900"
+            >
+              <div className="h-40 w-full rounded-xl bg-slate-200 dark:bg-slate-800" />
+              <div className="mt-4 h-5 w-2/3 rounded bg-slate-200 dark:bg-slate-800" />
+              <div className="mt-2 h-4 w-1/2 rounded bg-slate-100 dark:bg-slate-800" />
+              <div className="mt-6 h-12 w-full rounded-xl bg-slate-100 dark:bg-slate-800" />
+            </div>
+          ))}
+        </div>
+      ) : totalCount === 0 && didYouMeanDrugs.length === 0 ? (
+        <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center dark:border-slate-800 dark:bg-slate-900">
+          <Pill className="mx-auto h-10 w-10 text-slate-300 dark:text-slate-600" />
+          <h2 className="font-display mt-3 text-lg font-bold text-slate-900 dark:text-white">
+            {showFavoritesOnly ? 'قائمة «أدويتي» فارغة حالياً' : 'لا توجد نتائج مطابقة لبحثك'}
+          </h2>
+          <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
+            {showFavoritesOnly
+              ? 'اضغط على أيقونة القلب ❤️ في بطاقة أي دواء لحفظه هنا وضبط منبه مواعيد الجرعات له.'
+              : 'تأكد من تهجئة اسم الدواء أو المادة الفعالة، أو امسح عبوة الدواء بالكاميرا للبحث عبر OCR والباركود.'}
+          </p>
+          <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+            {hasActiveFilters && (
+              <button
+                type="button"
+                onClick={onResetFilters}
+                className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+              >
+                عرض جميع الأدوية
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onOpenScanner}
+              className="rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800"
+            >
+              بحث بالكاميرا والباركود
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="space-y-8">
+          {/* 3. Modern Healthcare Drug Cards */}
+          {displayedLocalDrugs.length > 0 && (
+            <div className="space-y-4">
+              {globalDrugs.length > 0 && (
+                <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                  نتائج القاعدة المصرية المحلية (بالجنيه المصري)
+                </h2>
+              )}
+              <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+                {displayedLocalDrugs.map((drug) => {
+                  const isFav = favoriteSet.has(drug.id);
+                  const activeReminder = reminders[drug.id];
+                  const reminderPanelOpen = openReminderDrugId === drug.id;
+                  const altsExpanded = openAltsDrugId === drug.id;
+                  const waUrl = buildWhatsAppDrugShareUrl(drug, drug.alternatives);
+
+                  return (
+                    <article
+                      key={drug.id}
+                      className="group flex flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white text-right shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-teal-500/70 hover:shadow-lg dark:border-slate-800 dark:bg-slate-900 dark:hover:border-teal-500/50"
+                    >
+                      {/* Media Header with Smart Dosage-Form Visual or Real Box Image + Colored Badge */}
+                      <div
+                        onClick={() => onSelectDrug(drug.id)}
+                        className="relative aspect-[16/10] w-full cursor-pointer overflow-hidden border-b border-slate-100 dark:border-slate-800"
+                      >
+                        <DrugVisual
+                          imageUrl={drug.image_url}
+                          dosageForm={drug.dosage_form}
+                          alt={`${drug.trade_name_ar} - ${drug.trade_name_en}`}
+                          size="card"
+                          enableZoom={true}
+                          drugPriceEgp={drug.price_egp}
+                        />
+                        {drug.dosage_form && (
+                          <span
+                            className={`pointer-events-none absolute top-3 right-3 rounded-lg px-2.5 py-1 text-[11px] font-bold shadow-sm backdrop-blur-xs ${getDosageBadgeStyle(
+                              drug.dosage_form
+                            )}`}
+                          >
+                            {drug.dosage_form}
+                          </span>
+                        )}
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => onSelectDrug(drug.id)}
+                        className="p-5 pb-3 text-right focus:outline-none"
+                      >
+                        {drug.therapeutic_class && (
+                          <p className="text-[11px] font-semibold text-teal-700 dark:text-teal-400">
+                            {drug.therapeutic_class}
+                          </p>
+                        )}
+                        <h3 className="font-display mt-1 text-lg font-extrabold text-slate-900 group-hover:text-teal-700 dark:text-white dark:group-hover:text-teal-400">
+                          {drug.trade_name_ar}
+                        </h3>
+                        <p className="font-mono-num text-xs font-semibold text-slate-500 dark:text-slate-400" dir="ltr">
+                          {drug.trade_name_en}
+                        </p>
+
+                        <p dir="ltr" className="mt-2 truncate text-right text-xs font-medium text-slate-700 dark:text-slate-200">
+                          {drug.active_ingredient || drug.scientific_name}
+                          {drug.strength ? ` · ${drug.strength}` : ''}
+                        </p>
+                      </button>
+
+                      {/* Highlighted EGP Price Frame */}
+                      <div className="px-5 pb-3">
+                        <button
+                          type="button"
+                          onClick={() => onSelectDrug(drug.id)}
+                          className="flex w-full items-center justify-between rounded-xl border border-emerald-200 bg-gradient-to-l from-emerald-50 to-teal-50/60 px-3.5 py-2.5 text-right transition-colors hover:border-emerald-400 dark:border-emerald-900/70 dark:from-emerald-950/40 dark:to-teal-950/30"
+                        >
+                          <div>
+                            <p className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
+                              السعر الرسمي في مصر
+                            </p>
+                            {drug.price_egp !== null ? (
+                              <div className="flex items-baseline gap-1">
+                                <span className="font-mono-num text-xl font-extrabold text-emerald-700 dark:text-emerald-400">
+                                  {drug.price_egp.toFixed(2)}
+                                </span>
+                                <span className="text-xs font-bold text-emerald-800 dark:text-emerald-300">ج.م</span>
+                              </div>
+                            ) : (
+                              <span className="text-xs font-bold text-amber-700 dark:text-amber-400">قيد التحديث</span>
+                            )}
+                          </div>
+                          <div className="text-left text-[11px] text-slate-500 dark:text-slate-400">
+                            <p>{drug.manufacturer || 'مسجل محلياً'}</p>
+                            <p className="font-mono-num">{drug.price_updated_at || 'محدث'}</p>
+                          </div>
+                        </button>
+                      </div>
+
+                      {/* Expandable Alternatives Strip */}
+                      {(altsExpanded || (drug.alternatives && drug.alternatives.length > 0 && showFavoritesOnly)) &&
+                        drug.alternatives &&
+                        drug.alternatives.length > 0 && (
+                          <div className="px-5 pb-3">
+                            <p className="mb-1.5 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
+                              البدائل المتاحة (اضغط للبحث):
+                            </p>
+                            <div className="flex flex-wrap gap-1.5">
+                              {drug.alternatives.slice(0, 5).map((altName) => (
+                                <button
+                                  key={altName}
+                                  type="button"
+                                  onClick={() => {
+                                    onShowAllDrugs();
+                                    onSearchChange(altName);
+                                  }}
+                                  dir="ltr"
+                                  className="rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-[11px] font-semibold text-teal-700 transition-colors hover:border-teal-600 hover:bg-teal-50 dark:border-slate-700 dark:bg-slate-950 dark:text-teal-400"
+                                >
+                                  {altName}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+
+                      {/* Pill Reminder Bar (Inside My Drugs or when active/toggled) */}
+                      {(isFav || activeReminder?.enabled || reminderPanelOpen) && (
+                        <div className="mx-5 mb-3 rounded-xl border border-sky-200/80 bg-sky-50/70 p-2.5 text-[11px] dark:border-sky-900 dark:bg-sky-950/35">
+                          {activeReminder?.enabled ? (
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="flex items-center gap-1.5 text-sky-900 dark:text-sky-200">
+                                <Clock className="h-3.5 w-3.5 text-sky-700 dark:text-sky-400" />
+                                <span>
+                                  كل {activeReminder.intervalHours} س ·{' '}
+                                  <strong>{formatRemainingAr(activeReminder.nextDoseAt)}</strong>
+                                </span>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => onCancelReminder(drug.id)}
+                                className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 font-semibold text-slate-700 hover:bg-red-50 hover:text-red-700 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                              >
+                                <BellOff className="h-3 w-3" />
+                                <span>إيقاف</span>
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="flex flex-wrap items-center justify-between gap-1.5">
+                              <span className="font-semibold text-sky-900 dark:text-sky-200">منبّه الجرعة:</span>
+                              <div className="flex gap-1">
+                                {[8, 12, 24].map((hrs) => (
+                                  <button
+                                    key={hrs}
+                                    type="button"
+                                    onClick={() => {
+                                      onSetReminder(drug, hrs);
+                                      setOpenReminderDrugId(null);
+                                    }}
+                                    className="rounded-md bg-white px-2 py-1 font-bold text-sky-800 shadow-xs hover:bg-sky-700 hover:text-white dark:bg-slate-900 dark:text-sky-300"
+                                  >
+                                    كل {hrs} س
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      )}
+
+                      {/* Bottom Quick Action Strip: البدائل · حفظ في أدويتي · مشاركة واتساب */}
+                      <div className="mt-auto grid grid-cols-3 gap-1.5 border-t border-slate-100 bg-slate-50/70 p-3 text-[11px] dark:border-slate-800 dark:bg-slate-950/60">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (drug.alternatives && drug.alternatives.length > 0) {
+                              setOpenAltsDrugId((cur) => (cur === drug.id ? null : drug.id));
+                            } else {
+                              onSelectDrug(drug.id);
+                            }
+                          }}
+                          className={`inline-flex h-9 items-center justify-center gap-1 rounded-lg border font-bold transition-colors ${
+                            altsExpanded
+                              ? 'border-amber-400 bg-amber-50 text-amber-800 dark:border-amber-700 dark:bg-amber-950/50 dark:text-amber-300'
+                              : 'border-slate-200 bg-white text-slate-700 hover:border-amber-300 hover:bg-amber-50/60 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
+                          }`}
+                        >
+                          <ArrowLeftRight className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400" />
+                          <span>البدائل</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onToggleFavorite(drug.id);
+                            if (!isFav) setOpenReminderDrugId(drug.id);
+                          }}
+                          className={`inline-flex h-9 items-center justify-center gap-1 rounded-lg border font-bold transition-colors ${
+                            isFav
+                              ? 'border-rose-300 bg-rose-50 text-rose-700 dark:border-rose-800 dark:bg-rose-950/60 dark:text-rose-300'
+                              : 'border-slate-200 bg-white text-slate-700 hover:border-rose-300 hover:text-rose-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
+                          }`}
+                        >
+                          <Heart className={`h-3.5 w-3.5 ${isFav ? 'fill-current' : ''}`} />
+                          <span>{isFav ? 'في أدويتي' : 'حفظ'}</span>
+                        </button>
+
+                        <a
+                          href={waUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex h-9 items-center justify-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 font-bold text-emerald-800 transition-colors hover:bg-emerald-100 dark:border-emerald-900 dark:bg-emerald-950/50 dark:text-emerald-300"
+                        >
+                          <Share2 className="h-3.5 w-3.5" />
+                          <span>واتساب</span>
+                        </a>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Tier 2: Global OpenFDA & RxNorm Results */}
+          {globalDrugs.length > 0 && (
+            <div className="space-y-4">
+              <div className="flex items-center gap-2">
+                <Globe className="h-5 w-5 text-teal-700 dark:text-teal-400" />
+                <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                  نتائج قواعد البيانات العالمية المفتوحة (OpenFDA &amp; NIH RxNorm)
+                </h2>
+              </div>
+              <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+                {globalDrugs.map((item) => (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => onSelectHybridDrug(item)}
+                    className="group flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 text-right shadow-sm transition-all hover:-translate-y-0.5 hover:border-teal-600/60 dark:border-slate-800 dark:bg-slate-900"
+                  >
+                    <div>
+                      <p className="text-[11px] font-semibold text-teal-700 dark:text-teal-400">{item.sourceLabel}</p>
+                      <h3 className="font-display mt-1.5 text-lg font-bold text-slate-900 group-hover:text-teal-700 dark:text-white dark:group-hover:text-teal-400">
+                        {item.trade_name_ar}
+                      </h3>
+                      <p className="font-mono-num text-xs text-slate-500 dark:text-slate-400" dir="ltr">
+                        {item.trade_name_en}
+                      </p>
+                      <p className="mt-2.5 text-xs text-slate-600 dark:text-slate-300">
+                        <span>{item.active_ingredient}</span>
+                        <span className="mx-1.5 text-slate-300">·</span>
+                        <span>{item.dosage_form}</span>
+                      </p>
+                      <p className="mt-2 line-clamp-3 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                        {item.indications}
+                      </p>
+                    </div>
+
+                    <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3 text-xs dark:border-slate-800">
+                      <span className="text-amber-700 dark:text-amber-400">طابق السعر مع العبوة</span>
+                      <span className="inline-flex items-center gap-1 font-semibold text-teal-700 dark:text-teal-400">
+                        <span>عرض النشرة المترجمة</span>
+                        <ArrowLeft className="h-3.5 w-3.5" />
+                      </span>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Tier 3: AI Advisor Fallback Card */}
+          {aiFallbackDrug && (
+            <div className="space-y-4">
+              <div className="flex items-center gap-2">
+                <Sparkles className="h-5 w-5 text-amber-600 dark:text-amber-400" />
+                <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                  مرجع فوري عبر المستشار الدوائي الذكي
+                </h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => onSelectHybridDrug(aiFallbackDrug)}
+                className="group flex w-full flex-col justify-between rounded-2xl border border-amber-300 bg-white p-6 text-right shadow-sm transition-colors hover:border-teal-700 dark:border-amber-800 dark:bg-slate-900"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-4">
+                  <div>
+                    <p className="text-xs font-semibold text-amber-700 dark:text-amber-400">
+                      {aiFallbackDrug.sourceLabel}
+                    </p>
+                    <h3 className="font-display mt-1 text-xl font-bold text-slate-900 dark:text-white">
+                      {aiFallbackDrug.trade_name_ar}
+                    </h3>
+                    <p className="font-mono-num text-xs text-slate-500" dir="ltr">
+                      {aiFallbackDrug.trade_name_en} · {aiFallbackDrug.active_ingredient}
+                    </p>
+                  </div>
+                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 dark:text-teal-400">
+                    <span>فتح البطاقة الكاملة والبدائل</span>
+                    <ArrowLeft className="h-4 w-4" />
+                  </span>
+                </div>
+                <p className="mt-3 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
+                  {aiFallbackDrug.indications}
+                </p>
+                <p className="mt-3 text-xs font-medium text-amber-800 dark:text-amber-300">
+                  {aiFallbackDrug.price_notice}
+                </p>
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Alternatives & Cheapest Equivalent Modal */}
+      {showCheapestModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-xs"
+        >
+          <div className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4 dark:border-slate-800">
+              <div className="flex items-center gap-2.5">
+                <ArrowLeftRight className="h-5 w-5 text-amber-600" />
+                <div>
+                  <h2 className="font-display text-base font-extrabold text-slate-900 dark:text-white">
+                    البدائل وأرخص مثيل في السوق المصري
+                  </h2>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    ابحث باسم الدواء أو المادة الفعالة لعرض المثائل مرتبة من الأقل سعراً
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowCheapestModal(false)}
+                aria-label="إغلاق"
+                className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="border-b border-slate-100 px-6 py-3 dark:border-slate-800">
+              <div className="relative">
+                <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="search"
+                  value={altSearchTerm}
+                  onChange={(e) => setAltSearchTerm(e.target.value)}
+                  placeholder="اكتب اسم الدواء أو المادة الفعالة (مثال: Paracetamol أو Augmentin)..."
+                  className="h-11 w-full rounded-xl border border-slate-300 bg-slate-50 pr-10 pl-4 text-xs font-medium text-slate-900 focus:border-teal-700 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                />
+              </div>
+            </div>
+
+            <div className="flex-1 space-y-2.5 overflow-y-auto p-6">
+              {cheapestSuggestions.map((item) => (
+                <div
+                  key={item.id}
+                  className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 p-4 transition-colors hover:border-teal-600 dark:border-slate-800"
+                >
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowCheapestModal(false);
+                      onSelectDrug(item.id);
+                    }}
+                    className="min-w-0 flex-1 text-right"
+                  >
+                    <p className="font-display text-sm font-bold text-slate-900 dark:text-white">
+                      {item.trade_name_ar}
+                    </p>
+                    <p className="font-mono-num text-[11px] text-slate-500" dir="ltr">
+                      {item.trade_name_en} · {item.active_ingredient}
+                    </p>
+                    {item.alternatives && item.alternatives.length > 0 && (
+                      <p className="mt-1 text-[11px] text-teal-700 dark:text-teal-400">
+                        البدائل: {item.alternatives.slice(0, 3).join('، ')}
+                      </p>
+                    )}
+                  </button>
+                  <div className="flex items-center gap-3 shrink-0">
+                    {item.price_egp !== null ? (
+                      <span className="font-mono-num rounded-lg bg-emerald-50 px-3 py-1.5 text-sm font-extrabold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                        {item.price_egp.toFixed(2)} ج.م
+                      </span>
+                    ) : (
+                      <span className="text-xs text-slate-400">—</span>
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Bottom Responsive Ad Banner */}
+      <AdSlot
+        enabled={monetization.ads_enabled}
+        clientId={monetization.adsense_client_id}
+        slotId={monetization.adsense_slot_detail || monetization.adsense_slot_home}
+        label="إعلان أسفل قائمة الأدوية"
+      />
+    </div>
+  );
+};
