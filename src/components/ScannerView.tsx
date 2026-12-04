@@ -12,6 +12,7 @@ import {
   ShieldAlert,
   Sparkles,
   StopCircle,
+  X,
 } from 'lucide-react';
 import type {
   Drug,
@@ -30,6 +31,44 @@ interface ScannerViewProps {
 
 type ScannerMode = 'package' | 'prescription';
 
+async function prepareImageDataUrl(file: File): Promise<{ dataUrl: string; mimeType: string }> {
+  const rawDataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ''));
+    reader.onerror = () => reject(new Error('تعذر قراءة ملف الصورة.'));
+    reader.readAsDataURL(file);
+  });
+
+  // Downscale oversized smartphone gallery photos smoothly so preview & AI upload are instant
+  if (file.size <= 1.2 * 1024 * 1024) {
+    return { dataUrl: rawDataUrl, mimeType: file.type || 'image/jpeg' };
+  }
+
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      const maxDim = 1600;
+      const scale = Math.min(1, maxDim / Math.max(img.width || maxDim, img.height || maxDim));
+      if (scale >= 1) {
+        resolve({ dataUrl: rawDataUrl, mimeType: file.type || 'image/jpeg' });
+        return;
+      }
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(img.width * scale);
+      canvas.height = Math.round(img.height * scale);
+      const ctx = canvas.getContext('2d');
+      if (!ctx) {
+        resolve({ dataUrl: rawDataUrl, mimeType: file.type || 'image/jpeg' });
+        return;
+      }
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      resolve({ dataUrl: canvas.toDataURL('image/jpeg', 0.88), mimeType: 'image/jpeg' });
+    };
+    img.onerror = () => resolve({ dataUrl: rawDataUrl, mimeType: file.type || 'image/jpeg' });
+    img.src = rawDataUrl;
+  });
+}
+
 export const ScannerView: React.FC<ScannerViewProps> = ({
   initialMode = 'package',
   onSelectDrug,
@@ -38,8 +77,8 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const controlsRef = useRef<{ stop: () => void } | null>(null);
-  const packageFileInputRef = useRef<HTMLInputElement | null>(null);
-  const rxFileInputRef = useRef<HTMLInputElement | null>(null);
+  const galleryInputRef = useRef<HTMLInputElement | null>(null);
+  const nativeCameraInputRef = useRef<HTMLInputElement | null>(null);
 
   const [mode, setMode] = useState<ScannerMode>(initialMode);
 
@@ -112,7 +151,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
   const startLiveCamera = async () => {
     setCameraError(null);
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      setCameraError('المتصفح الحالي لا يدعم الوصول المباشر للكاميرا. يمكنك رفع صورة مباشرة.');
+      setCameraError('المتصفح الحالي لا يدعم البث الحي للكاميرا. يمكنك فتح كاميرا الهاتف أو اختيار صورة من المعرض.');
       return;
     }
 
@@ -134,7 +173,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
       controlsRef.current = controls;
     } catch {
       setCameraActive(false);
-      setCameraError('تعذر تشغيل الكاميرا المباشرة (تأكد من منح إذن الكاميرا للموقع أو استخدم زر رفع الصورة).');
+      setCameraError('تعذر تشغيل البث المباشر للكاميرا (تأكد من منح الإذن أو استخدم كاميرا الهاتف / اختيار صورة من المعرض).');
     }
   };
 
@@ -195,6 +234,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
 
     ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
     const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
+    stopCamera();
     if (mode === 'prescription') {
       setRxPreviewUrl(dataUrl);
       runGeminiPrescription(dataUrl, 'image/jpeg');
@@ -204,45 +244,77 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
     }
   };
 
-  const handlePackageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-
-    const reader = new FileReader();
-    reader.onload = async () => {
-      const dataUrl = String(reader.result || '');
-      setPreviewUrl(dataUrl);
-
-      try {
-        const zxingReader = new BrowserMultiFormatReader();
-        const barcodeResult = await zxingReader.decodeFromImageUrl(dataUrl);
-        if (barcodeResult) {
-          lookupBarcodeInDb(barcodeResult.getText());
+  const processSelectedImageFile = async (file: File) => {
+    stopCamera();
+    try {
+      const { dataUrl, mimeType } = await prepareImageDataUrl(file);
+      if (mode === 'prescription') {
+        setRxPreviewUrl(dataUrl);
+        await runGeminiPrescription(dataUrl, mimeType);
+      } else {
+        setPreviewUrl(dataUrl);
+        try {
+          const zxingReader = new BrowserMultiFormatReader();
+          const barcodeResult = await zxingReader.decodeFromImageUrl(dataUrl);
+          if (barcodeResult) {
+            lookupBarcodeInDb(barcodeResult.getText());
+          }
+        } catch {
+          // No barcode in uploaded photo — AI OCR handles package recognition
         }
-      } catch {
-        // No barcode in uploaded photo — OCR will handle recognition
+        await runGeminiOcr(dataUrl, mimeType);
       }
-
-      await runGeminiOcr(dataUrl, file.type || 'image/jpeg');
-    };
-    reader.readAsDataURL(file);
+    } catch (err) {
+      if (mode === 'prescription') {
+        setRxError(err instanceof Error ? err.message : 'تعذر معالجة صورة الروشتة.');
+      } else {
+        setOcrError(err instanceof Error ? err.message : 'تعذر معالجة صورة العبوة.');
+      }
+    }
   };
 
-  const handlePrescriptionUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleGalleryOrCameraFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
+    await processSelectedImageFile(file);
+  };
 
-    const reader = new FileReader();
-    reader.onload = async () => {
-      const dataUrl = String(reader.result || '');
-      setRxPreviewUrl(dataUrl);
-      await runGeminiPrescription(dataUrl, file.type || 'image/jpeg');
-    };
-    reader.readAsDataURL(file);
+  const currentPreviewUrl = mode === 'prescription' ? rxPreviewUrl : previewUrl;
+  const isAnalyzing = mode === 'prescription' ? rxLoading : ocrLoading;
+
+  const clearPreview = () => {
+    if (mode === 'prescription') {
+      setRxPreviewUrl(null);
+      setRxResult(null);
+      setRxError(null);
+    } else {
+      setPreviewUrl(null);
+      setScanResult(null);
+      setOcrError(null);
+    }
   };
 
   return (
     <div className="space-y-8">
+      {/* Hidden Gallery Input (no capture attribute -> opens Phone Gallery / Computer Files) */}
+      <input
+        ref={galleryInputRef}
+        type="file"
+        accept="image/*"
+        onChange={handleGalleryOrCameraFile}
+        className="hidden"
+      />
+      {/* Hidden Native Camera Fallback Input */}
+      <input
+        ref={nativeCameraInputRef}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        onChange={handleGalleryOrCameraFile}
+        className="hidden"
+      />
+
       {/* Header + Mode Switcher */}
       <div className="rounded-2xl border border-slate-200 bg-white p-6 sm:p-8 dark:border-slate-800 dark:bg-slate-900">
         <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
@@ -252,8 +324,8 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
             </h1>
             <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-300">
               {mode === 'package'
-                ? 'وجّه الكاميرا نحو باركود عبوة الدواء لقراءته فوراً، أو صوّر العبوة للتعرف على الدواء وسعره.'
-                : 'صوّر أو ارفع روشتة طبية مكتوبة بخط اليد أو مطبوعة ليقوم الذكاء الاصطناعي باستخراج الأدوية وعرض أسعارها بالجنيه المصري وبدائلها.'}
+                ? 'صوّر عبوة الدواء أو الباركود مباشرة بالكاميرا، أو اختر صورة محفوظة من معرض الصور لتحليلها وعرض السعر والبدائل.'
+                : 'صوّر الروشتة الطبية بالكاميرا أو اختر صورتها من المعرض ليقوم الذكاء الاصطناعي باستخراج الأدوية وعرض أسعارها بالجنيه وبدائلها.'}
             </p>
           </div>
 
@@ -285,7 +357,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
           </div>
         </div>
 
-        {/* Camera / Upload Area (Shared live camera, distinct mode panels) */}
+        {/* Camera / Gallery Upload Area */}
         <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-12">
           <div className="space-y-4 lg:col-span-7">
             <div className="relative flex aspect-video items-center justify-center overflow-hidden rounded-2xl border border-slate-200 bg-slate-950 dark:border-slate-800">
@@ -295,25 +367,70 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                 muted
                 className={`h-full w-full object-cover ${cameraActive ? 'block' : 'hidden'}`}
               />
-              {!cameraActive && (mode === 'prescription' ? rxPreviewUrl : previewUrl) && (
-                <img
-                  src={(mode === 'prescription' ? rxPreviewUrl : previewUrl) || ''}
-                  alt={mode === 'prescription' ? 'معاينة صورة الروشتة' : 'معاينة عبوة الدواء'}
-                  className="h-full w-full object-contain"
-                />
-              )}
-              {!cameraActive && !(mode === 'prescription' ? rxPreviewUrl : previewUrl) && (
-                <div className="p-6 text-center text-slate-400">
-                  {mode === 'prescription' ? (
-                    <FileText className="mx-auto h-10 w-10 text-slate-500" />
-                  ) : (
-                    <Camera className="mx-auto h-10 w-10 text-slate-500" />
+
+              {!cameraActive && currentPreviewUrl && (
+                <>
+                  <img
+                    src={currentPreviewUrl}
+                    alt={mode === 'prescription' ? 'معاينة صورة الروشتة' : 'معاينة عبوة الدواء'}
+                    className="h-full w-full object-contain"
+                  />
+                  {!isAnalyzing && (
+                    <button
+                      type="button"
+                      onClick={clearPreview}
+                      aria-label="إزالة الصورة واختيار صورة أخرى"
+                      className="absolute top-3 left-3 inline-flex items-center gap-1 rounded-xl bg-slate-900/80 px-2.5 py-1.5 text-[11px] font-bold text-white shadow-md backdrop-blur-xs hover:bg-slate-900"
+                    >
+                      <X className="h-3.5 w-3.5" />
+                      <span>مسح الصورة</span>
+                    </button>
                   )}
-                  <p className="mt-2 text-sm">
+                  {isAnalyzing && (
+                    <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-slate-950/65 text-white backdrop-blur-xs">
+                      <Loader2 className="h-8 w-8 animate-spin text-emerald-400" />
+                      <p className="text-xs font-bold">
+                        {mode === 'prescription'
+                          ? 'جاري قراءة الروشتة بالذكاء الاصطناعي...'
+                          : 'جاري التعرف على العبوة ومطابقة الأسعار...'}
+                      </p>
+                    </div>
+                  )}
+                </>
+              )}
+
+              {!cameraActive && !currentPreviewUrl && (
+                <div className="flex w-full max-w-md flex-col items-center p-5 text-center text-slate-300">
+                  <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white/10 text-emerald-400">
+                    {mode === 'prescription' ? <FileText className="h-6 w-6" /> : <Camera className="h-6 w-6" />}
+                  </div>
+                  <p className="mt-3 font-display text-sm font-bold text-white">
                     {mode === 'prescription'
-                      ? 'اضغط «تشغيل الكاميرا» أو «تصوير / رفع صورة روشتة» للتحليل الفوري'
-                      : 'اضغط «تشغيل الكاميرا» أو «تصوير / رفع صورة عبوة» للبدء'}
+                      ? 'اختر طريقة إدخال صورة الروشتة'
+                      : 'اختر طريقة مسح عبوة الدواء أو الباركود'}
                   </p>
+                  <p className="mt-1 text-[11px] text-slate-400">
+                    التقط صورة حية بالكاميرا أو ارفع صورة محفوظة من جهازك
+                  </p>
+                  <div className="mt-4 grid w-full grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    <button
+                      type="button"
+                      onClick={startLiveCamera}
+                      className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-teal-600 px-4 text-xs font-bold text-white shadow-sm transition-colors hover:bg-teal-500"
+                    >
+                      <Camera className="h-4 w-4" />
+                      <span>تصوير بالكاميرا</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => galleryInputRef.current?.click()}
+                      disabled={isAnalyzing}
+                      className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-white/25 bg-white/10 px-4 text-xs font-bold text-white backdrop-blur-xs transition-colors hover:bg-white/20"
+                    >
+                      <ImageUp className="h-4 w-4 text-amber-300" />
+                      <span>اختيار صورة من المعرض</span>
+                    </button>
+                  </div>
                 </div>
               )}
 
@@ -323,90 +440,61 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
             </div>
 
             {cameraError && (
-              <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
-                {cameraError}
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+                <span>{cameraError}</span>
+                <button
+                  type="button"
+                  onClick={() => nativeCameraInputRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-amber-700"
+                >
+                  <Camera className="h-3.5 w-3.5" />
+                  <span>فتح كاميرا الهاتف</span>
+                </button>
+              </div>
             )}
 
-            <div className="flex flex-wrap gap-3">
+            {/* Clear Persistent Action Toolbar */}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               {!cameraActive ? (
                 <button
                   type="button"
                   onClick={startLiveCamera}
-                  className="inline-flex h-11 items-center gap-2 rounded-xl bg-teal-700 px-4 text-xs font-semibold text-white hover:bg-teal-800"
+                  className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 text-xs font-bold text-white shadow-xs transition-colors hover:bg-teal-800"
                 >
                   <Camera className="h-4 w-4" />
-                  <span>تشغيل الكاميرا المباشرة</span>
+                  <span>تصوير بالكاميرا</span>
                 </button>
               ) : (
-                <>
+                <div className="flex gap-2">
                   <button
                     type="button"
                     onClick={captureFromLiveCamera}
-                    disabled={ocrLoading || rxLoading}
-                    className="inline-flex h-11 items-center gap-2 rounded-xl bg-teal-700 px-4 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-60"
+                    disabled={isAnalyzing}
+                    className="inline-flex h-12 flex-1 items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 text-xs font-bold text-white hover:bg-teal-800 disabled:opacity-60"
                   >
-                    {ocrLoading || rxLoading ? (
-                      <Loader2 className="h-4 w-4 animate-spin" />
-                    ) : (
-                      <Sparkles className="h-4 w-4" />
-                    )}
-                    <span>
-                      {mode === 'prescription' ? 'التقاط وقراءة الروشتة بالذكاء الاصطناعي' : 'التقاط وقراءة العبوة (OCR)'}
-                    </span>
+                    {isAnalyzing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
+                    <span>{mode === 'prescription' ? 'التقاط وقراءة الروشتة' : 'التقاط وقراءة العبوة'}</span>
                   </button>
                   <button
                     type="button"
                     onClick={stopCamera}
-                    className="inline-flex h-11 items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                    className="inline-flex h-12 items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 text-xs font-bold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                   >
                     <StopCircle className="h-4 w-4 text-red-600" />
-                    <span>إيقاف الكاميرا</span>
+                    <span>إيقاف</span>
                   </button>
-                </>
+                </div>
               )}
 
-              {mode === 'package' ? (
-                <>
-                  <input
-                    ref={packageFileInputRef}
-                    type="file"
-                    accept="image/*"
-                    capture="environment"
-                    onChange={handlePackageUpload}
-                    className="hidden"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => packageFileInputRef.current?.click()}
-                    disabled={ocrLoading}
-                    className="inline-flex h-11 items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                  >
-                    <ImageUp className="h-4 w-4 text-teal-700 dark:text-teal-400" />
-                    <span>تصوير / رفع صورة عبوة</span>
-                  </button>
-                </>
-              ) : (
-                <>
-                  <input
-                    ref={rxFileInputRef}
-                    type="file"
-                    accept="image/*"
-                    capture="environment"
-                    onChange={handlePrescriptionUpload}
-                    className="hidden"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => rxFileInputRef.current?.click()}
-                    disabled={rxLoading}
-                    className="inline-flex h-11 items-center gap-2 rounded-xl border border-slate-300 bg-white px-4 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-                  >
-                    <ImageUp className="h-4 w-4 text-teal-700 dark:text-teal-400" />
-                    <span>تصوير / رفع صورة الروشتة</span>
-                  </button>
-                </>
-              )}
+              <button
+                type="button"
+                onClick={() => galleryInputRef.current?.click()}
+                disabled={isAnalyzing}
+                className="inline-flex h-12 items-center justify-center gap-2 rounded-xl border border-sky-300 bg-sky-50 px-4 text-xs font-bold text-sky-900 shadow-xs transition-colors hover:bg-sky-100 disabled:opacity-60 dark:border-sky-800 dark:bg-sky-950/50 dark:text-sky-200 dark:hover:bg-sky-950"
+              >
+                {isAnalyzing ? <Loader2 className="h-4 w-4 animate-spin" /> : <ImageUp className="h-4 w-4 text-sky-700 dark:text-sky-300" />}
+                <span>اختيار صورة من المعرض</span>
+              </button>
             </div>
           </div>
 
