@@ -7,7 +7,7 @@ import type {
   PrescriptionExtractedMed,
 } from '../types.ts';
 
-const VERCEL_CLIENT_MODEL = 'gemini-2.5-flash';
+const VERCEL_CLIENT_MODEL = 'gemini-3.5-flash-lite';
 
 function getClientGeminiKey(): string {
   const key = (import.meta.env.VITE_GEMINI_API_KEY || '').trim();
