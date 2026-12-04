@@ -417,7 +417,9 @@ export function matchKeywordsInCatalog(
     for (const d of drugs) {
       const drugActive = normalizeArabicSearchText(d.active_ingredient);
       const drugSci = normalizeArabicSearchText(d.scientific_name);
-      if (!seen.has(d.id) && (drugActive.includes(cleanActive) || drugSci.includes(cleanActive))) {
+     const isSingleIngredient = !d.active_ingredient.includes('+');
+const exactTokenMatch = new RegExp(`(^|\\s)${cleanActive}(\\s|$)`).test(drugActive) || new RegExp(`(^|\\s)${cleanActive}(\\s|$)`).test(drugSci);
+if (!seen.has(d.id) && isSingleIngredient && exactTokenMatch) {
         seen.add(d.id);
         matched.push(d);
       }
