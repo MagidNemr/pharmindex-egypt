@@ -1,0 +1,443 @@
+import { GoogleGenAI, Type } from '@google/genai';
+import type {
+  Drug,
+  DrugInteractionResult,
+  HybridDrugRecord,
+  OcrScanResult,
+  PrescriptionExtractedMed,
+} from '../types.ts';
+
+const VERCEL_CLIENT_MODEL = 'gemini-2.5-flash';
+
+function getClientGeminiKey(): string {
+  const key = (import.meta.env.VITE_GEMINI_API_KEY || '').trim();
+  if (!key || key === 'MY_GEMINI_API_KEY') {
+    throw new Error(
+      'لم يتم ضبط متغير البيئة VITE_GEMINI_API_KEY في إعدادات Vercel. أضفه في Environment Variables ثم أعد النشر لتشغيل الذكاء الاصطناعي مباشرة.'
+    );
+  }
+  return key;
+}
+
+function getClientAi(): GoogleGenAI {
+  return new GoogleGenAI({ apiKey: getClientGeminiKey() });
+}
+
+export function isClientGeminiConfigured(): boolean {
+  const key = (import.meta.env.VITE_GEMINI_API_KEY || '').trim();
+  return Boolean(key && key !== 'MY_GEMINI_API_KEY');
+}
+
+export async function analyzeDrugImageClient(base64Data: string, mimeType: string): Promise<OcrScanResult> {
+  const ai = getClientAi();
+  const cleanBase64 = base64Data.includes(',') ? base64Data.split(',')[1] : base64Data;
+
+  const response = await ai.models.generateContent({
+    model: VERCEL_CLIENT_MODEL,
+    contents: {
+      parts: [
+        {
+          inlineData: {
+            mimeType: mimeType || 'image/jpeg',
+            data: cleanBase64,
+          },
+        },
+        {
+          text: `حلل هذه الصورة لعبوة دواء أو شريط دواء أو روشتة طبية في السوق المصري بدقة.
+استخرج كافة النصوص الظاهرة (عربي وإنجليزي)، وحدد الاسم التجاري، والمادة الفعالة، والتركيز، والشكل الدوائي، ورقم الباركود إن كان ظاهراً أسفل الخطوط.
+أعط كلمات بحث نظيفة باللغتين العربية والإنجليزية تساعد في مطابقة الدواء مع قاعدة البيانات. لا تخترع نصوصاً غير موجودة في الصورة.`,
+        },
+      ],
+    },
+    config: {
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          extractedText: { type: Type.STRING },
+          detectedTradeName: { type: Type.STRING },
+          detectedActiveIngredient: { type: Type.STRING },
+          detectedStrength: { type: Type.STRING },
+          detectedDosageForm: { type: Type.STRING },
+          detectedBarcode: { type: Type.STRING },
+          searchKeywords: { type: Type.ARRAY, items: { type: Type.STRING } },
+          confidenceNote: { type: Type.STRING },
+        },
+        required: [
+          'extractedText',
+          'detectedTradeName',
+          'detectedActiveIngredient',
+          'detectedStrength',
+          'detectedDosageForm',
+          'detectedBarcode',
+          'searchKeywords',
+          'confidenceNote',
+        ],
+      },
+    },
+  });
+
+  const parsed = JSON.parse((response.text ?? '{}').trim()) as Partial<OcrScanResult>;
+  return {
+    extractedText: parsed.extractedText || '',
+    detectedTradeName: parsed.detectedTradeName || '',
+    detectedActiveIngredient: parsed.detectedActiveIngredient || '',
+    detectedStrength: parsed.detectedStrength || '',
+    detectedDosageForm: parsed.detectedDosageForm || '',
+    detectedBarcode: parsed.detectedBarcode || '',
+    searchKeywords: Array.isArray(parsed.searchKeywords) ? parsed.searchKeywords : [],
+    confidenceNote: parsed.confidenceNote || 'تم تحليل الصورة بنجاح.',
+  };
+}
+
+export interface ClientPrescriptionRaw {
+  extractedText: string;
+  doctorNotes: string;
+  confidenceNote: string;
+  medications: PrescriptionExtractedMed[];
+}
+
+export async function analyzePrescriptionClient(
+  base64Data: string,
+  mimeType: string
+): Promise<ClientPrescriptionRaw> {
+  const ai = getClientAi();
+  const cleanBase64 = base64Data.includes(',') ? base64Data.split(',')[1] : base64Data;
+
+  const response = await ai.models.generateContent({
+    model: VERCEL_CLIENT_MODEL,
+    contents: {
+      parts: [
+        {
+          inlineData: {
+            mimeType: mimeType || 'image/jpeg',
+            data: cleanBase64,
+          },
+        },
+        {
+          text: `أنت قارئ روشتات طبية متخصص في السوق المصري.
+اقرأ هذه الروشتة الطبية (سواء كانت مكتوبة بخط اليد أو مطبوعة) واستخرج كافة الأدوية المكتوبة فيها بدقة:
+1. استخرج النص الكامل الظاهر في الروشتة.
+2. لكل دواء في الروشتة حدد: الاسم كما ظهر في الروشتة (rawName)، الاسم الإنجليزي المصحح المتداول في الصيدليات المصرية (normalizedNameEn)، الاسم العربي (normalizedNameAr)، التركيز أو الجرعة إن وجدت (strengthOrDose)، الشكل الدوائي (dosageForm)، ملاحظة التكرار/الاستخدام المكتوبة إن وجدت (frequencyNote)، و2-3 أسماء بدائل شائعة تحتوي على نفس المادة الفعالة في السوق المصري (suggestedAlternatives).
+3. لا تخترع أدوية غير موجودة في الصورة، واذكر أي غموض في الخط بوضوح داخل confidenceNote.`,
+        },
+      ],
+    },
+    config: {
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          extractedText: { type: Type.STRING },
+          doctorNotes: { type: Type.STRING },
+          confidenceNote: { type: Type.STRING },
+          medications: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                rawName: { type: Type.STRING },
+                normalizedNameEn: { type: Type.STRING },
+                normalizedNameAr: { type: Type.STRING },
+                strengthOrDose: { type: Type.STRING },
+                dosageForm: { type: Type.STRING },
+                frequencyNote: { type: Type.STRING },
+                suggestedAlternatives: { type: Type.ARRAY, items: { type: Type.STRING } },
+              },
+              required: ['rawName', 'normalizedNameEn', 'normalizedNameAr'],
+            },
+          },
+        },
+        required: ['extractedText', 'confidenceNote', 'medications'],
+      },
+    },
+  });
+
+  const parsed = JSON.parse((response.text ?? '{}').trim()) as Partial<ClientPrescriptionRaw>;
+  return {
+    extractedText: parsed.extractedText || '',
+    doctorNotes: parsed.doctorNotes || '',
+    confidenceNote: parsed.confidenceNote || 'تمت قراءة الروشتة بنجاح.',
+    medications: Array.isArray(parsed.medications)
+      ? parsed.medications.slice(0, 12).map((m) => ({
+          rawName: m.rawName || '',
+          normalizedNameEn: m.normalizedNameEn || m.rawName || '',
+          normalizedNameAr: m.normalizedNameAr || m.normalizedNameEn || m.rawName || '',
+          strengthOrDose: m.strengthOrDose || '',
+          dosageForm: m.dosageForm || '',
+          frequencyNote: m.frequencyNote || '',
+          suggestedAlternatives: Array.isArray(m.suggestedAlternatives) ? m.suggestedAlternatives.slice(0, 5) : [],
+        }))
+      : [],
+  };
+}
+
+export async function askDrugAdvisorClient(params: {
+  question: string;
+  history: { role: 'user' | 'assistant'; content: string }[];
+  contextDrugs: Drug[];
+}): Promise<string> {
+  const ai = getClientAi();
+
+  const drugsSummary = params.contextDrugs.length
+    ? params.contextDrugs
+        .slice(0, 6)
+        .map(
+          (d) =>
+            `- ${d.trade_name_ar} (${d.trade_name_en}) | المادة الفعالة: ${d.active_ingredient} | التركيز: ${d.strength} | الشكل: ${d.dosage_form} | السعر الاسترشادي: ${
+              d.price_egp !== null ? `${d.price_egp} ج.م` : 'غير مسجل حالياً'
+            } | التصنيف: ${d.therapeutic_class}`
+        )
+        .join('\n')
+    : 'لا توجد سجلات مطابقة مباشرة في قاعدة البيانات الحالية لهذا الاستفسار.';
+
+  const historyText = params.history
+    .slice(-6)
+    .map((m) => `${m.role === 'user' ? 'المستخدم' : 'المستشار'}: ${m.content}`)
+    .join('\n');
+
+  const prompt = `${historyText ? `سجل المحادثة السابق:\n${historyText}\n\n` : ''}السياق المتاح من قاعدة بيانات فهرس الدواء المصري:\n${drugsSummary}\n\nسؤال المستخدم الحالي:\n${params.question}`;
+
+  const response = await ai.models.generateContent({
+    model: VERCEL_CLIENT_MODEL,
+    contents: prompt,
+    config: {
+      systemInstruction: `أنت «المستشار الدوائي الذكي» في تطبيق فهرس الدواء المصري (Egyptian Drug Index).
+قواعد صارمة لا يجوز مخالفتها:
+1. مهمتك تقديم معلومات دوائية علمية عامة ومبسطة باللغة العربية حول الأدوية، المواد الفعالة، التركيزات، طريقة الاستخدام العامة في النشرات، التحذيرات، موانع الاستعمال، والتداخلات الدوائية المحتملة.
+2. يُمنع منعاً باتاً تشخيص أي مرض أو وصف علاج أو اقتراح دواء لحالة مرضية شخصية أو تعديل جرعة مريض بعينه.
+3. إذا سأل المستخدم: "ما علاج حالتي؟" أو "ما الجرعة المناسبة لي؟" أو طلب تشخيص أعراض، ارفض التشخيص والوصف بلطف ووضوح، ووجّهه لمراجعة الطبيب أو الصيدلي المختص.
+4. التزم ببيانات الأسعار والعبوات الموجودة في سياق قاعدة البيانات المرفق فقط. إذا لم يتوفر سعر في السياق، اذكر بوضوح عدم توفر السعر الرسمي حالياً ولا تخترع أسعاراً.
+5. حافظ على إجابات منظمة ومختصرة وواضحة، واختم بتذكير بأن هذه المعلومات مرجعية ولا تغني عن استشارة الطبيب أو الصيدلي.`,
+    },
+  });
+
+  return (response.text ?? '').trim() || 'تعذر توليد رد في الوقت الحالي. يرجى المحاولة مرة أخرى.';
+}
+
+export async function checkDrugInteractionClient(
+  drugA: string,
+  drugB: string,
+  localContext: string
+): Promise<DrugInteractionResult> {
+  const ai = getClientAi();
+
+  const response = await ai.models.generateContent({
+    model: VERCEL_CLIENT_MODEL,
+    contents: `افحص التداخل الدوائي العلمي المحتمل بين الدواءين التاليين:
+الدواء الأول: ${drugA}
+الدواء الثاني: ${drugB}
+
+بيانات من قاعدة فهرس الدواء المصري (إن وجدت):
+${localContext || 'اعتمد على المراجع الصيدلانية القياسية.'}
+
+قواعد صارمة:
+- حدد درجة التداخل بدقة من القيم التالية فقط: none أو mild أو moderate أو severe.
+- قدّم ملخصاً علمياً مبسطاً باللغة العربية، وآلية التداخل المحتملة، وتوصيات السلامة.
+- لا تشخص حالة المستخدم ولا تصف دواءً بديلاً بعينه، وأكد على مراجعة الطبيب أو الصيدلي.`,
+    config: {
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          severity: { type: Type.STRING },
+          severityLabelAr: { type: Type.STRING },
+          summaryAr: { type: Type.STRING },
+          mechanismAr: { type: Type.STRING },
+          recommendationsAr: { type: Type.STRING },
+          consultWarning: { type: Type.STRING },
+        },
+        required: [
+          'severity',
+          'severityLabelAr',
+          'summaryAr',
+          'mechanismAr',
+          'recommendationsAr',
+          'consultWarning',
+        ],
+      },
+    },
+  });
+
+  const parsed = JSON.parse((response.text ?? '{}').trim()) as Partial<DrugInteractionResult>;
+  const valid = new Set(['none', 'mild', 'moderate', 'severe']);
+  const severity =
+    parsed.severity && valid.has(parsed.severity)
+      ? (parsed.severity as DrugInteractionResult['severity'])
+      : 'moderate';
+
+  return {
+    drugA,
+    drugB,
+    severity,
+    severityLabelAr: parsed.severityLabelAr || 'تداخل محتمل يتطلب مراجعة',
+    summaryAr: parsed.summaryAr || 'تم تقييم التداخل بين المستحضرين.',
+    mechanismAr: parsed.mechanismAr || '',
+    recommendationsAr: parsed.recommendationsAr || 'راجع الصيدلي أو الطبيب المعالج قبل الجمع بين الدواءين.',
+    consultWarning:
+      parsed.consultWarning || 'هذه المعلومات مرجعية ولا تغني عن مراجعة الطبيب المعالج أو الصيدلي.',
+  };
+}
+
+export async function lookupDrugViaAiClient(query: string, barcode?: string): Promise<HybridDrugRecord | null> {
+  if (!isClientGeminiConfigured()) return null;
+  try {
+    const ai = getClientAi();
+    const target = query.trim() || barcode?.trim() || '';
+    if (!target) return null;
+
+    const response = await ai.models.generateContent({
+      model: VERCEL_CLIENT_MODEL,
+      contents: `ابحث وقدم بطاقة مرجعية علمية باللغة العربية عن الدواء أو المادة الفعالة التالية: "${target}"${
+        barcode ? ` (باركود: ${barcode})` : ''
+      }.
+قواعد صارمة:
+- إذا لم يكن الاسم اسماً لدواء أو مادة فعالة معروفة طبياً، اضبط recognized على false.
+- لا تخترع سعراً بالجنيه المصري أبداً.
+- قدّم معلومات دوائية مرجعية غير تشخيصية.`,
+      config: {
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            recognized: { type: Type.BOOLEAN },
+            trade_name_ar: { type: Type.STRING },
+            trade_name_en: { type: Type.STRING },
+            scientific_name: { type: Type.STRING },
+            active_ingredient: { type: Type.STRING },
+            strength: { type: Type.STRING },
+            dosage_form: { type: Type.STRING },
+            manufacturer: { type: Type.STRING },
+            therapeutic_class: { type: Type.STRING },
+            indications: { type: Type.STRING },
+            dosage_administration: { type: Type.STRING },
+            warnings: { type: Type.STRING },
+            contraindications: { type: Type.STRING },
+            side_effects: { type: Type.STRING },
+            drug_interactions: { type: Type.STRING },
+            alternatives_suggestions: { type: Type.ARRAY, items: { type: Type.STRING } },
+          },
+          required: ['recognized', 'trade_name_ar', 'trade_name_en', 'scientific_name', 'active_ingredient'],
+        },
+      },
+    });
+
+    const parsed = JSON.parse((response.text ?? '{}').trim()) as Partial<HybridDrugRecord> & {
+      recognized?: boolean;
+    };
+    if (!parsed.recognized) return null;
+
+    return {
+      id: `ai-${Date.now()}`,
+      source: 'ai_fallback',
+      sourceLabel: 'المستشار الدوائي الذكي (مرجع فوري)',
+      trade_name_ar: parsed.trade_name_ar || target,
+      trade_name_en: parsed.trade_name_en || target,
+      scientific_name: parsed.scientific_name || parsed.active_ingredient || target,
+      active_ingredient: parsed.active_ingredient || parsed.scientific_name || target,
+      strength: parsed.strength || 'راجع تركيز العبوة',
+      dosage_form: parsed.dosage_form || 'راجع شكل العبوة',
+      pack_size: '',
+      manufacturer: parsed.manufacturer || 'غير محدد (استعلام ذكي)',
+      therapeutic_class: parsed.therapeutic_class || 'تصنيف دوائي مرجعي',
+      indications: parsed.indications || '',
+      dosage_administration: parsed.dosage_administration || '',
+      warnings: parsed.warnings || '',
+      contraindications: parsed.contraindications || '',
+      side_effects: parsed.side_effects || '',
+      drug_interactions: parsed.drug_interactions || '',
+      price_egp: null,
+      price_updated_at: '',
+      price_source: 'غير مسجل بالسعر الرسمي — يرجى مطابقة السعر المطبوع على العبوة في الصيدلية',
+      barcode: barcode || '',
+      image_url: '',
+      leaflet_pdf_url: '',
+      alternatives_suggestions: Array.isArray(parsed.alternatives_suggestions)
+        ? parsed.alternatives_suggestions
+        : [],
+      price_notice:
+        'تنبيه مهم: هذه البيانات مولّدة فورياً عبر المستشار الدوائي. لا يتوفر سعر رسمي مؤكد — يرجى مطابقة السعر مع العبوة واستشارة الصيدلي.',
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function translateExternalDrugsClient(records: HybridDrugRecord[]): Promise<HybridDrugRecord[]> {
+  if (records.length === 0 || !isClientGeminiConfigured()) return records;
+  try {
+    const ai = getClientAi();
+    const compactInput = records.slice(0, 4).map((r) => ({
+      id: r.id,
+      trade_name_en: r.trade_name_en,
+      scientific_name: r.scientific_name,
+      active_ingredient: r.active_ingredient,
+      dosage_form: r.dosage_form,
+      therapeutic_class: r.therapeutic_class,
+      indications: r.indications.slice(0, 400),
+      dosage_administration: r.dosage_administration.slice(0, 400),
+      warnings: r.warnings.slice(0, 400),
+      contraindications: r.contraindications.slice(0, 320),
+      side_effects: r.side_effects.slice(0, 320),
+      drug_interactions: r.drug_interactions.slice(0, 320),
+    }));
+
+    const response = await ai.models.generateContent({
+      model: VERCEL_CLIENT_MODEL,
+      contents: `ترجم ولخّص بيانات الأدوية التالية من الإنجليزية إلى لغة عربية طبية واضحة وموجزة:\n${JSON.stringify(
+        compactInput
+      )}`,
+      config: {
+        responseMimeType: 'application/json',
+        responseSchema: {
+          type: Type.OBJECT,
+          properties: {
+            items: {
+              type: Type.ARRAY,
+              items: {
+                type: Type.OBJECT,
+                properties: {
+                  id: { type: Type.STRING },
+                  trade_name_ar: { type: Type.STRING },
+                  dosage_form: { type: Type.STRING },
+                  therapeutic_class: { type: Type.STRING },
+                  indications: { type: Type.STRING },
+                  dosage_administration: { type: Type.STRING },
+                  warnings: { type: Type.STRING },
+                  contraindications: { type: Type.STRING },
+                  side_effects: { type: Type.STRING },
+                  drug_interactions: { type: Type.STRING },
+                },
+                required: ['id', 'trade_name_ar', 'indications'],
+              },
+            },
+          },
+          required: ['items'],
+        },
+      },
+    });
+
+    const parsed = JSON.parse((response.text ?? '{"items":[]}').trim()) as {
+      items?: Array<Partial<HybridDrugRecord> & { id: string }>;
+    };
+    const map = new Map((parsed.items || []).map((t) => [t.id, t]));
+    return records.map((rec) => {
+      const tr = map.get(rec.id);
+      if (!tr) return rec;
+      return {
+        ...rec,
+        trade_name_ar: tr.trade_name_ar || rec.trade_name_ar,
+        dosage_form: tr.dosage_form || rec.dosage_form,
+        therapeutic_class: tr.therapeutic_class || rec.therapeutic_class,
+        indications: tr.indications || rec.indications,
+        dosage_administration: tr.dosage_administration || rec.dosage_administration,
+        warnings: tr.warnings || rec.warnings,
+        contraindications: tr.contraindications || rec.contraindications,
+        side_effects: tr.side_effects || rec.side_effects,
+        drug_interactions: tr.drug_interactions || rec.drug_interactions,
+      };
+    });
+  } catch {
+    return records;
+  }
+}

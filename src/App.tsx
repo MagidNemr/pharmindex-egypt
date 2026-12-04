@@ -42,6 +42,12 @@ import {
   playReminderChime,
   readStoredReminders,
 } from './utils/pillReminder.ts';
+import { fetchApiJson, StaticHostUnavailableError } from './utils/safeApiFetch.ts';
+import {
+  getStaticDrugDetail,
+  getStaticDrugsAndFacets,
+  runStaticHybridSearch,
+} from './utils/staticCatalogFallback.ts';
 
 const FAVORITES_STORAGE_KEY = 'egypt_drug_index_fav_ids';
 const OFFICIAL_BLOG_URL = 'https://magid-nemr.blogspot.com/';
@@ -197,13 +203,12 @@ export default function App() {
 
   const fetchMonetization = useCallback(async () => {
     try {
-      const res = await fetch('/api/monetization/public');
-      if (res.ok) {
-        const data = await res.json();
-        setMonetization(data);
-      }
+      const data = await fetchApiJson<Omit<MonetizationSettings, 'admob_app_id' | 'admob_banner_unit_id' | 'updated_at'>>(
+        '/api/monetization/public'
+      );
+      setMonetization(data);
     } catch {
-      // Keep default disabled state offline
+      // Keep default disabled state offline or on static host
     }
   }, []);
 
@@ -225,21 +230,17 @@ export default function App() {
 
         if (q.length >= 2) {
           if (forceGlobal) params.set('forceGlobal', '1');
-          const res = await fetch(`/api/hybrid-search?${params.toString()}`);
-          if (!res.ok) throw new Error('تعذر إتمام البحث الهجين.');
-          const data = (await res.json()) as HybridSearchResponse;
+          const data = await fetchApiJson<HybridSearchResponse>(`/api/hybrid-search?${params.toString()}`);
           setDrugs(data.localDrugs || []);
           setDidYouMeanDrugs(data.didYouMeanDrugs || []);
           setGlobalDrugs(data.globalDrugs || []);
           setAiFallbackDrug(data.aiFallbackDrug || null);
           setHybridNotices(data.notices || []);
         } else {
-          const res = await fetch(`/api/drugs?${params.toString()}`);
-          if (!res.ok) throw new Error('تعذر تحميل قائمة الأدوية.');
-          const data = (await res.json()) as {
+          const data = await fetchApiJson<{
             drugs: Drug[];
             facets: { dosageForms: string[]; manufacturers: string[] };
-          };
+          }>(`/api/drugs?${params.toString()}`);
           setDrugs(data.drugs || []);
           setDidYouMeanDrugs([]);
           setGlobalDrugs([]);
@@ -249,6 +250,43 @@ export default function App() {
           setManufacturers(data.facets?.manufacturers || []);
         }
       } catch (err) {
+        if (err instanceof StaticHostUnavailableError) {
+          try {
+            const q = searchQuery.trim();
+            if (q.length >= 2) {
+              const data = await runStaticHybridSearch({
+                q,
+                dosageForm: dosageFormFilter,
+                manufacturer: manufacturerFilter,
+                forceGlobal,
+              });
+              setDrugs(data.localDrugs || []);
+              setDidYouMeanDrugs(data.didYouMeanDrugs || []);
+              setGlobalDrugs(data.globalDrugs || []);
+              setAiFallbackDrug(data.aiFallbackDrug || null);
+              setHybridNotices(data.notices || []);
+            } else {
+              const data = await getStaticDrugsAndFacets({
+                q,
+                dosageForm: dosageFormFilter,
+                manufacturer: manufacturerFilter,
+              });
+              setDrugs(data.drugs);
+              setDidYouMeanDrugs([]);
+              setGlobalDrugs([]);
+              setAiFallbackDrug(null);
+              setHybridNotices([]);
+              setDosageForms(data.facets.dosageForms);
+              setManufacturers(data.facets.manufacturers);
+            }
+            return;
+          } catch (staticErr) {
+            setCatalogError(
+              staticErr instanceof Error ? staticErr.message : 'تعذر تحميل قاعدة بيانات الأدوية.'
+            );
+            return;
+          }
+        }
         setCatalogError(err instanceof Error ? err.message : 'تعذر الاتصال بقاعدة البيانات.');
       } finally {
         setLoadingCatalog(false);
@@ -287,11 +325,18 @@ export default function App() {
     setDetailError(null);
     window.scrollTo({ top: 0, behavior: 'smooth' });
     try {
-      const res = await fetch(`/api/drugs/${id}`);
-      if (!res.ok) throw new Error('تعذر تحميل تفاصيل الدواء.');
-      const data = (await res.json()) as DrugWithAlternatives;
+      const data = await fetchApiJson<DrugWithAlternatives>(`/api/drugs/${id}`);
       setSelectedDrug(data);
     } catch (err) {
+      if (err instanceof StaticHostUnavailableError) {
+        const detail = await getStaticDrugDetail(id);
+        if (detail) {
+          setSelectedDrug(detail);
+          return;
+        }
+        setDetailError('تعذر العثور على تفاصيل الدواء.');
+        return;
+      }
       setDetailError(err instanceof Error ? err.message : 'حدث خطأ أثناء تحميل الدواء.');
     } finally {
       setLoadingDetail(false);

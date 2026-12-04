@@ -21,6 +21,13 @@ import type {
   PrescriptionScanResponse,
   ScanResponse,
 } from '../types.ts';
+import { isClientGeminiConfigured } from '../utils/clientGemini.ts';
+import { fetchApiJson, StaticHostUnavailableError } from '../utils/safeApiFetch.ts';
+import {
+  runStaticHybridSearch,
+  runStaticReadPrescription,
+  runStaticScanPackage,
+} from '../utils/staticCatalogFallback.ts';
 
 interface ScannerViewProps {
   initialMode?: ScannerMode;
@@ -136,12 +143,22 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
     setBarcodeGlobalMatches([]);
     setBarcodeAiFallback(null);
     try {
-      const res = await fetch(`/api/hybrid-search?barcode=${encodeURIComponent(clean)}`);
-      const data = (await res.json()) as HybridSearchResponse;
+      const data = await fetchApiJson<HybridSearchResponse>(`/api/hybrid-search?barcode=${encodeURIComponent(clean)}`);
       setBarcodeMatches(data.localDrugs || []);
       setBarcodeGlobalMatches(data.globalDrugs || []);
       setBarcodeAiFallback(data.aiFallbackDrug || null);
-    } catch {
+    } catch (err) {
+      if (err instanceof StaticHostUnavailableError) {
+        try {
+          const fallback = await runStaticHybridSearch({ barcode: clean });
+          setBarcodeMatches(fallback.localDrugs || []);
+          setBarcodeGlobalMatches(fallback.globalDrugs || []);
+          setBarcodeAiFallback(fallback.aiFallbackDrug || null);
+          return;
+        } catch {
+          // fall through
+        }
+      }
       setBarcodeMatches([]);
     } finally {
       setBarcodeSearching(false);
@@ -177,26 +194,13 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
     }
   };
 
-  const runGeminiOcr = async (base64DataUrl: string, mimeType: string) => {
-    setOcrLoading(true);
-    setOcrError(null);
-    setScanResult(null);
-    try {
-      const res = await fetch('/api/ai/scan-package', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ imageBase64: base64DataUrl, mimeType }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'فشل تحليل الصورة.');
-      }
-      setScanResult(data as ScanResponse);
-    } catch (err) {
-      setOcrError(err instanceof Error ? err.message : 'تعذر تحليل الصورة بالذكاء الاصطناعي.');
-    } finally {
-      setOcrLoading(false);
+  const looksLikePrescription = (scan: ScanResponse): boolean => {
+    const combined = `${scan.ocrResult.extractedText} ${scan.ocrResult.confidenceNote}`;
+    if (/(^|\b)(rx|r\/|روشت|وصفة طبية|تؤخذ|قرص يوميا|كبسولة كل|مرتين يوميا|ثلاث مرات)(\b|$)/i.test(combined)) {
+      return true;
     }
+    const lineCount = scan.ocrResult.extractedText.split('\n').filter((l) => l.trim().length > 3).length;
+    return lineCount >= 4 && (scan.ocrResult.searchKeywords?.length || 0) >= 3 && !scan.ocrResult.detectedBarcode;
   };
 
   const runGeminiPrescription = async (base64DataUrl: string, mimeType: string) => {
@@ -204,20 +208,76 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
     setRxError(null);
     setRxResult(null);
     try {
-      const res = await fetch('/api/ai/read-prescription', {
+      if (isClientGeminiConfigured()) {
+        const data = await runStaticReadPrescription(base64DataUrl, mimeType);
+        setRxResult(data);
+        return;
+      }
+      const data = await fetchApiJson<PrescriptionScanResponse>('/api/ai/read-prescription', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ imageBase64: base64DataUrl, mimeType }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'تعذر قراءة الروشتة الطبية.');
-      }
-      setRxResult(data as PrescriptionScanResponse);
+      setRxResult(data);
     } catch (err) {
+      if (err instanceof StaticHostUnavailableError) {
+        try {
+          const data = await runStaticReadPrescription(base64DataUrl, mimeType);
+          setRxResult(data);
+          return;
+        } catch (clientErr) {
+          setRxError(clientErr instanceof Error ? clientErr.message : 'تعذر تحليل صورة الروشتة بالذكاء الاصطناعي.');
+          return;
+        }
+      }
       setRxError(err instanceof Error ? err.message : 'تعذر تحليل صورة الروشتة بالذكاء الاصطناعي.');
     } finally {
       setRxLoading(false);
+    }
+  };
+
+  const runGeminiOcr = async (base64DataUrl: string, mimeType: string) => {
+    setOcrLoading(true);
+    setOcrError(null);
+    setScanResult(null);
+    try {
+      const data = isClientGeminiConfigured()
+        ? await runStaticScanPackage(base64DataUrl, mimeType)
+        : await fetchApiJson<ScanResponse>('/api/ai/scan-package', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ imageBase64: base64DataUrl, mimeType }),
+          });
+
+      if (looksLikePrescription(data)) {
+        setOcrLoading(false);
+        setRxPreviewUrl(base64DataUrl);
+        setMode('prescription');
+        await runGeminiPrescription(base64DataUrl, mimeType);
+        return;
+      }
+      setScanResult(data);
+    } catch (err) {
+      if (err instanceof StaticHostUnavailableError) {
+        try {
+          const data = await runStaticScanPackage(base64DataUrl, mimeType);
+          if (looksLikePrescription(data)) {
+            setOcrLoading(false);
+            setRxPreviewUrl(base64DataUrl);
+            setMode('prescription');
+            await runGeminiPrescription(base64DataUrl, mimeType);
+            return;
+          }
+          setScanResult(data);
+          return;
+        } catch (clientErr) {
+          setOcrError(clientErr instanceof Error ? clientErr.message : 'تعذر تحليل الصورة بالذكاء الاصطناعي.');
+          return;
+        }
+      }
+      setOcrError(err instanceof Error ? err.message : 'تعذر تحليل الصورة بالذكاء الاصطناعي.');
+    } finally {
+      setOcrLoading(false);
     }
   };
 
@@ -360,7 +420,14 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
         {/* Camera / Gallery Upload Area */}
         <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-12">
           <div className="space-y-4 lg:col-span-7">
-            <div className="relative flex aspect-video items-center justify-center overflow-hidden rounded-2xl border border-slate-200 bg-slate-950 dark:border-slate-800">
+            {/* Viewport is hidden until camera is active or a photo is selected — no empty black box */}
+            <div
+              className={
+                cameraActive || currentPreviewUrl
+                  ? 'relative flex aspect-video items-center justify-center overflow-hidden rounded-2xl border border-slate-200 bg-slate-950 dark:border-slate-800'
+                  : 'hidden'
+              }
+            >
               <video
                 ref={videoRef}
                 playsInline
@@ -392,46 +459,11 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                       <p className="text-xs font-bold">
                         {mode === 'prescription'
                           ? 'جاري قراءة الروشتة بالذكاء الاصطناعي...'
-                          : 'جاري التعرف على العبوة ومطابقة الأسعار...'}
+                          : 'جاري تحليل الصورة ومطابقة الأسعار والبدائل...'}
                       </p>
                     </div>
                   )}
                 </>
-              )}
-
-              {!cameraActive && !currentPreviewUrl && (
-                <div className="flex w-full max-w-md flex-col items-center p-5 text-center text-slate-300">
-                  <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white/10 text-emerald-400">
-                    {mode === 'prescription' ? <FileText className="h-6 w-6" /> : <Camera className="h-6 w-6" />}
-                  </div>
-                  <p className="mt-3 font-display text-sm font-bold text-white">
-                    {mode === 'prescription'
-                      ? 'اختر طريقة إدخال صورة الروشتة'
-                      : 'اختر طريقة مسح عبوة الدواء أو الباركود'}
-                  </p>
-                  <p className="mt-1 text-[11px] text-slate-400">
-                    التقط صورة حية بالكاميرا أو ارفع صورة محفوظة من جهازك
-                  </p>
-                  <div className="mt-4 grid w-full grid-cols-1 gap-2.5 sm:grid-cols-2">
-                    <button
-                      type="button"
-                      onClick={startLiveCamera}
-                      className="inline-flex h-11 items-center justify-center gap-2 rounded-xl bg-teal-600 px-4 text-xs font-bold text-white shadow-sm transition-colors hover:bg-teal-500"
-                    >
-                      <Camera className="h-4 w-4" />
-                      <span>تصوير بالكاميرا</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => galleryInputRef.current?.click()}
-                      disabled={isAnalyzing}
-                      className="inline-flex h-11 items-center justify-center gap-2 rounded-xl border border-white/25 bg-white/10 px-4 text-xs font-bold text-white backdrop-blur-xs transition-colors hover:bg-white/20"
-                    >
-                      <ImageUp className="h-4 w-4 text-amber-300" />
-                      <span>اختيار صورة من المعرض</span>
-                    </button>
-                  </div>
-                </div>
               )}
 
               {cameraActive && (

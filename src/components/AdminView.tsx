@@ -30,6 +30,7 @@ import type {
   GitHubSyncSettings,
   MonetizationSettings,
 } from '../types.ts';
+import { fetchApiJson, StaticHostUnavailableError } from '../utils/safeApiFetch.ts';
 import { DrugVisual, isCustomDrugImageUrl } from './DrugVisual.tsx';
 
 interface AdminViewProps {
@@ -118,15 +119,21 @@ export const AdminView: React.FC<AdminViewProps> = ({ onCatalogUpdated, onMoneti
     updated_at: '',
   });
   const [savingMonetization, setSavingMonetization] = useState(false);
+  const [isStaticHost, setIsStaticHost] = useState(false);
 
   useEffect(() => {
-    fetch('/api/admin/auth-status')
-      .then((r) => r.json())
-      .then((data: AdminAuthStatus) => {
+    fetchApiJson<AdminAuthStatus>('/api/admin/auth-status')
+      .then((data) => {
         setAuthStatus(data);
         if (data.username) setUsernameInput(data.username);
       })
-      .catch(() => setAuthError('تعذر التحقق من حالة حساب الإدارة.'))
+      .catch((err) => {
+        if (err instanceof StaticHostUnavailableError) {
+          setIsStaticHost(true);
+          return;
+        }
+        setAuthError('تعذر التحقق من حالة حساب الإدارة.');
+      })
       .finally(() => setAuthLoading(false));
   }, []);
 
@@ -603,6 +610,30 @@ export const AdminView: React.FC<AdminViewProps> = ({ onCatalogUpdated, onMoneti
       <div className="flex items-center justify-center py-16 text-sm text-slate-500">
         <Loader2 className="ml-2 h-5 w-5 animate-spin text-teal-700" />
         <span>جاري التحقق من أمان لوحة الإدارة...</span>
+      </div>
+    );
+  }
+
+  // Static Hosting Notice (e.g. Vercel without Node backend)
+  if (isStaticHost) {
+    return (
+      <div className="mx-auto max-w-xl rounded-2xl border border-amber-200 bg-white p-6 sm:p-8 dark:border-amber-900/50 dark:bg-slate-900">
+        <div className="flex items-start gap-3.5">
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-700 dark:bg-amber-950 dark:text-amber-300">
+            <ShieldCheck className="h-6 w-6" />
+          </div>
+          <div className="space-y-2">
+            <h1 className="font-display text-lg font-extrabold text-slate-900 dark:text-white">
+              لوحة الإدارة تتطلب تشغيل الخادم الخلفي (Node / Express)
+            </h1>
+            <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+              التطبيق يعمل الآن في وضع <strong>الاستضافة الساكنة (Static Hosting)</strong>: البحث في قاعدة الـ 168 دواء، والتصحيح الإملائي، وقارئ الروشتات والعبوات، وحاسبة الأطفال، وفحص التعارضات، والمستشار الدوائي تعمل جميعها مباشرة في المتصفح.
+            </p>
+            <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+              لتعديل قاعدة بيانات SQLite أو رفع ملفات على الخادم، استخدم نسخة الخادم الكاملة عبر <code className="font-mono-num" dir="ltr">npm start</code>، ولتشغيل خدمات الذكاء الاصطناعي على Vercel تأكد من إضافة <code className="font-mono-num" dir="ltr">VITE_GEMINI_API_KEY</code> في إعدادات البيئة بالمنصة.
+            </p>
+          </div>
+        </div>
       </div>
     );
   }

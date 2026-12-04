@@ -12,6 +12,13 @@ import {
   X,
 } from 'lucide-react';
 import type { AdvisorMessage, Drug, DrugInteractionResult } from '../types.ts';
+import {
+  askDrugAdvisorClient,
+  checkDrugInteractionClient,
+  isClientGeminiConfigured,
+} from '../utils/clientGemini.ts';
+import { fetchApiJson, StaticHostUnavailableError } from '../utils/safeApiFetch.ts';
+import { loadStaticEgyptianDrugs, matchKeywordsInCatalog } from '../utils/staticCatalogFallback.ts';
 
 interface AdvisorViewProps {
   initialTab?: AdvisorTab;
@@ -222,8 +229,44 @@ export const AdvisorView: React.FC<AdvisorViewProps> = ({
     setLoading(true);
     setError(null);
 
+    const runClientAdvisor = async () => {
+      const allCatalog = catalogDrugs.length > 0 ? catalogDrugs : await loadStaticEgyptianDrugs();
+      const matched = matchKeywordsInCatalog(allCatalog, [
+        focusedDrug?.trade_name_en || '',
+        focusedDrug?.trade_name_ar || '',
+        ...clean.split(/\s+/),
+      ]);
+      const answer = await askDrugAdvisorClient({
+        question: clean,
+        history: messages.map((m) => ({ role: m.role, content: m.content })),
+        contextDrugs: matched,
+      });
+      setMessages((prev) => [
+        ...prev,
+        {
+          role: 'assistant',
+          content: answer,
+          referencedDrugs: matched.slice(0, 4).map((d) => ({
+            id: d.id,
+            trade_name_ar: d.trade_name_ar,
+            trade_name_en: d.trade_name_en,
+            active_ingredient: d.active_ingredient,
+            strength: d.strength,
+            price_egp: d.price_egp,
+          })),
+        },
+      ]);
+    };
+
     try {
-      const res = await fetch('/api/ai/advisor', {
+      if (isClientGeminiConfigured()) {
+        await runClientAdvisor();
+        return;
+      }
+      const data = await fetchApiJson<{
+        answer: string;
+        referencedDrugs?: AdvisorMessage['referencedDrugs'];
+      }>('/api/ai/advisor', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -232,10 +275,6 @@ export const AdvisorView: React.FC<AdvisorViewProps> = ({
           drugId: focusedDrug?.id,
         }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'تعذر الاتصال بالمستشار الدوائي.');
-      }
       setMessages((prev) => [
         ...prev,
         {
@@ -245,6 +284,15 @@ export const AdvisorView: React.FC<AdvisorViewProps> = ({
         },
       ]);
     } catch (err) {
+      if (err instanceof StaticHostUnavailableError) {
+        try {
+          await runClientAdvisor();
+          return;
+        } catch (clientErr) {
+          setError(clientErr instanceof Error ? clientErr.message : 'تعذر الاتصال بالمستشار الدوائي.');
+          return;
+        }
+      }
       setError(err instanceof Error ? err.message : 'حدث خطأ غير متوقع.');
     } finally {
       setLoading(false);
@@ -258,18 +306,38 @@ export const AdvisorView: React.FC<AdvisorViewProps> = ({
     setInteractionError(null);
     setInteractionResult(null);
 
+    const runClientInteraction = async () => {
+      const allCatalog = catalogDrugs.length > 0 ? catalogDrugs : await loadStaticEgyptianDrugs();
+      const matchesA = matchKeywordsInCatalog(allCatalog, [drugA.trim()]);
+      const matchesB = matchKeywordsInCatalog(allCatalog, [drugB.trim()]);
+      const contextLines = [...matchesA.slice(0, 2), ...matchesB.slice(0, 2)]
+        .map((d) => `${d.trade_name_ar} (${d.trade_name_en}) - المادة الفعالة: ${d.active_ingredient}`)
+        .join('\n');
+      const result = await checkDrugInteractionClient(drugA.trim(), drugB.trim(), contextLines);
+      setInteractionResult(result);
+    };
+
     try {
-      const res = await fetch('/api/ai/check-interaction', {
+      if (isClientGeminiConfigured()) {
+        await runClientInteraction();
+        return;
+      }
+      const data = await fetchApiJson<DrugInteractionResult>('/api/ai/check-interaction', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ drugA: drugA.trim(), drugB: drugB.trim() }),
       });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || 'تعذر فحص التداخل الدوائي.');
-      }
-      setInteractionResult(data as DrugInteractionResult);
+      setInteractionResult(data);
     } catch (err) {
+      if (err instanceof StaticHostUnavailableError) {
+        try {
+          await runClientInteraction();
+          return;
+        } catch (clientErr) {
+          setInteractionError(clientErr instanceof Error ? clientErr.message : 'تعذر فحص التداخل الدوائي.');
+          return;
+        }
+      }
       setInteractionError(err instanceof Error ? err.message : 'حدث خطأ أثناء فحص التداخل الدوائي.');
     } finally {
       setCheckingInteraction(false);
