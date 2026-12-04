@@ -398,32 +398,48 @@ export async function runStaticHybridSearch(params: {
   };
 }
 
-export function matchKeywordsInCatalog(drugs: Drug[], keywords: string[], barcode?: string): Drug[] {
+export function matchKeywordsInCatalog(
+  drugs: Drug[],
+  keywords: string[],
+  barcode?: string,
+  strictActiveIngredient?: string
+): Drug[] {
   if (barcode) {
     const byBarcode = drugs.filter((d) => d.barcode && d.barcode === barcode.trim());
     if (byBarcode.length > 0) return byBarcode;
   }
-  const cleanKeywords = keywords.map((k) => k.trim()).filter((k) => k.length >= 2);
-  if (cleanKeywords.length === 0) return [];
 
   const matched: Drug[] = [];
   const seen = new Set<number>();
-  for (const kw of cleanKeywords) {
+
+  const cleanActive = normalizeArabicSearchText((strictActiveIngredient || '').split(/[+,(]/)[0] || '');
+  if (cleanActive.length >= 4) {
     for (const d of drugs) {
-      if (!seen.has(d.id) && drugMatchesTokens(d, kw)) {
+      const drugActive = normalizeArabicSearchText(d.active_ingredient);
+      const drugSci = normalizeArabicSearchText(d.scientific_name);
+      if (!seen.has(d.id) && (drugActive.includes(cleanActive) || drugSci.includes(cleanActive))) {
         seen.add(d.id);
         matched.push(d);
       }
     }
-    if (matched.length === 0) {
-      for (const fuz of findFuzzySuggestions(drugs, kw, 3)) {
-        if (!seen.has(fuz.id)) {
-          seen.add(fuz.id);
-          matched.push(fuz);
-        }
+  }
+
+  const ignoredWords = new Set(['mg', 'gm', 'ml', 'mcg', 'tablet', 'tablets', 'capsule', 'capsules', 'syrup', 'cream', 'gel', 'drops', 'amp', 'vial', 'sachets', 'قرص', 'اقراص', 'كبسول', 'كبسولات', 'شراب', 'كريم', 'مرهم', 'نقط', 'حقن']);
+  const tradeKeywords = keywords
+    .map((k) => normalizeArabicSearchText(k))
+    .filter((k) => k.length >= 4 && !ignoredWords.has(k) && !/^\d+(\s*(mg|gm|ml))?$/.test(k));
+
+  for (const kw of tradeKeywords) {
+    for (const d of drugs) {
+      const nameEn = normalizeArabicSearchText(d.trade_name_en);
+      const nameAr = normalizeArabicSearchText(d.trade_name_ar);
+      if (!seen.has(d.id) && (nameEn.includes(kw) || nameAr.includes(kw) || (nameEn.length >= 4 && kw.includes(nameEn)))) {
+        seen.add(d.id);
+        matched.push(d);
       }
     }
   }
+
   return matched.slice(0, 8);
 }
 
@@ -437,7 +453,12 @@ export async function runStaticScanPackage(imageBase64: string, mimeType: string
     ...(ocrResult.searchKeywords || []),
   ].filter(Boolean);
 
-  const matchedDrugs = matchKeywordsInCatalog(all, keywords, ocrResult.detectedBarcode);
+  const matchedDrugs = matchKeywordsInCatalog(
+    all,
+    keywords,
+    ocrResult.detectedBarcode,
+    ocrResult.detectedActiveIngredient
+  );
   let globalDrugs: HybridDrugRecord[] = [];
   let aiFallbackDrug: HybridDrugRecord | null = null;
 
@@ -457,7 +478,6 @@ export async function runStaticScanPackage(imageBase64: string, mimeType: string
     aiFallbackDrug,
   };
 }
-
 export async function runStaticReadPrescription(
   imageBase64: string,
   mimeType: string
