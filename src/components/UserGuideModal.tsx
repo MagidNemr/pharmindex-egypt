@@ -105,46 +105,46 @@ export const UserGuideModal: React.FC<UserGuideModalProps> = ({
           </button>
         </div>
 
-        {/* 3 Clear Interactive Section Tabs */}
-        <div className="border-b border-slate-200 bg-slate-50/90 px-4 py-3 sm:px-6 dark:border-slate-800 dark:bg-slate-950/70">
-          <div className="grid grid-cols-3 gap-2">
+     {/* 3 Clear Interactive Section Tabs */}
+        <div className="border-b border-slate-200 bg-slate-50/90 px-3 py-2.5 sm:px-6 dark:border-slate-800 dark:bg-slate-950/70">
+          <div className="grid grid-cols-3 gap-1.5">
             <button
               type="button"
               onClick={() => setActiveTab('usage')}
-              className={`flex items-center justify-center gap-1.5 rounded-xl px-2.5 py-2.5 text-xs font-extrabold transition-all ${
+              className={`flex items-center justify-center gap-1 rounded-xl px-1.5 py-2 text-[11px] font-extrabold transition-all sm:text-xs ${
                 activeTab === 'usage'
                   ? 'bg-teal-700 text-white shadow-sm'
                   : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
               }`}
             >
               <Sparkles className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate">كيف تستخدم التطبيق؟</span>
+              <span>طريقة الاستخدام</span>
             </button>
 
             <button
               type="button"
               onClick={() => setActiveTab('leaflet')}
-              className={`flex items-center justify-center gap-1.5 rounded-xl px-2.5 py-2.5 text-xs font-extrabold transition-all ${
+              className={`flex items-center justify-center gap-1 rounded-xl px-1.5 py-2 text-[11px] font-extrabold transition-all sm:text-xs ${
                 activeTab === 'leaflet'
                   ? 'bg-teal-700 text-white shadow-sm'
                   : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
               }`}
             >
               <BookOpen className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate">النشرة وحفظ PDF</span>
+              <span>النشرة و PDF</span>
             </button>
 
             <button
               type="button"
               onClick={() => setActiveTab('activation')}
-              className={`flex items-center justify-center gap-1.5 rounded-xl px-2.5 py-2.5 text-xs font-extrabold transition-all ${
+              className={`flex items-center justify-center gap-1 rounded-xl px-1.5 py-2 text-[11px] font-extrabold transition-all sm:text-xs ${
                 activeTab === 'activation'
                   ? 'bg-emerald-700 text-white shadow-sm'
                   : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
               }`}
             >
               <KeyRound className="h-3.5 w-3.5 shrink-0" />
-              <span className="truncate">التجربة والتفعيل</span>
+              <span>التفعيل مدى الحياة</span>
             </button>
           </div>
         </div>
