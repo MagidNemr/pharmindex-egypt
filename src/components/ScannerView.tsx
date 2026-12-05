@@ -3,17 +3,22 @@ import { BrowserMultiFormatReader } from '@zxing/browser';
 import {
   Ban,
   Barcode,
+  BookOpen,
   BookOpenCheck,
   Camera,
+  ExternalLink,
   FileText,
   FlaskConical,
   ImageUp,
   Info,
   Loader2,
+  MessageCircle,
   Package,
   Pill,
+  Printer,
   Search,
   ShieldAlert,
+  ShieldCheck,
   Sparkles,
   Stethoscope,
   StopCircle,
@@ -27,13 +32,16 @@ import type {
   ScanResponse,
 } from '../types.ts';
 import { isClientGeminiConfigured } from '../utils/clientGemini.ts';
+import { strictActiveIngredientsMatch, strictDrugStrengthCompatible } from '../utils/ingredientMatcher.ts';
 import { prewarmLeafletFromOcr } from '../utils/leafletCache.ts';
 import { fetchApiJson, StaticHostUnavailableError } from '../utils/safeApiFetch.ts';
+import { buildWhatsAppPharmacyInquiryUrl } from '../utils/shareDrug.ts';
 import {
   runStaticHybridSearch,
   runStaticReadPrescription,
   runStaticScanPackage,
 } from '../utils/staticCatalogFallback.ts';
+import { DrugLeafletModal, toLeafletTarget, type LeafletTargetDrug } from './DrugLeafletModal.tsx';
 
 interface ScannerViewProps {
   initialMode?: ScannerMode;
@@ -118,6 +126,15 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
   const [rxLoading, setRxLoading] = useState(false);
   const [rxError, setRxError] = useState<string | null>(null);
   const [rxResult, setRxResult] = useState<PrescriptionScanResponse | null>(null);
+
+  // Full Internal Package Insert Modal
+  const [leafletModalTarget, setLeafletModalTarget] = useState<LeafletTargetDrug | null>(null);
+  const [leafletAutoPrint, setLeafletAutoPrint] = useState(false);
+
+  const openLeafletModal = (target: LeafletTargetDrug, autoPrint = false) => {
+    setLeafletAutoPrint(autoPrint);
+    setLeafletModalTarget(target);
+  };
 
   const stopCamera = () => {
     try {
@@ -392,8 +409,8 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
             </h1>
             <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-300">
               {mode === 'package'
-                ? 'صوّر عبوة الدواء أو الباركود مباشرة بالكاميرا، أو اختر صورة محفوظة من معرض الصور لتحليلها وعرض السعر والبدائل.'
-                : 'صوّر الروشتة الطبية بالكاميرا أو اختر صورتها من المعرض ليقوم الذكاء الاصطناعي باستخراج الأدوية وعرض أسعارها بالجنيه وبدائلها.'}
+                ? 'صوّر عبوة الدواء أو الباركود مباشرة بالكاميرا، أو اختر صورة محفوظة من معرض الصور لتحليلها وعرض النشرة الكاملة والبدائل.'
+                : 'صوّر الروشتة الطبية بالكاميرا أو اختر صورتها من المعرض ليقوم الذكاء الاصطناعي باستخراج الأدوية وعرض نشراتها الداخلية وبدائلها.'}
             </p>
           </div>
 
@@ -467,7 +484,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                       <p className="text-xs font-bold">
                         {mode === 'prescription'
                           ? 'جاري قراءة الروشتة بالذكاء الاصطناعي...'
-                          : 'جاري تحليل الصورة ومطابقة الأسعار والبدائل...'}
+                          : 'جاري تحليل الصورة ومطابقة النشرة الطبية والبدائل...'}
                       </p>
                     </div>
                   )}
@@ -584,22 +601,52 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                     {barcodeMatches.length > 0 && (
                       <div className="space-y-2">
                         {barcodeMatches.map((m) => (
-                          <button
+                          <div
                             key={m.id}
-                            type="button"
-                            onClick={() => onSelectDrug(m.id)}
-                            className="flex w-full items-center justify-between rounded-lg border border-teal-200 bg-white p-3 text-right hover:bg-teal-50 dark:border-teal-900 dark:bg-slate-900"
+                            className="space-y-2.5 rounded-lg border border-teal-200 bg-white p-3 dark:border-teal-900 dark:bg-slate-900"
                           >
-                            <div>
+                            <button
+                              type="button"
+                              onClick={() => onSelectDrug(m.id)}
+                              className="w-full text-right hover:text-teal-700"
+                            >
                               <p className="text-sm font-bold text-slate-900 dark:text-white">{m.trade_name_ar}</p>
                               <p className="text-xs text-slate-500">
                                 {m.trade_name_en} · {m.strength}
                               </p>
+                            </button>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => openLeafletModal(toLeafletTarget(m), false)}
+                                className="inline-flex h-9 flex-1 items-center justify-center gap-1.5 rounded-lg bg-gradient-to-l from-teal-700 via-emerald-700 to-teal-600 px-3 text-xs font-bold text-white transition-colors hover:from-teal-800 hover:to-emerald-700 whitespace-nowrap"
+                              >
+                                <BookOpen className="h-3.5 w-3.5 shrink-0" />
+                                <span>قراءة النشرة الداخلية الكاملة</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openLeafletModal(toLeafletTarget(m), true)}
+                                className="inline-flex h-9 items-center justify-center gap-1 rounded-lg border border-teal-300 bg-teal-50 px-2.5 text-xs font-bold text-teal-900 hover:bg-teal-100 dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-200 whitespace-nowrap shrink-0"
+                              >
+                                <Printer className="h-3.5 w-3.5 shrink-0" />
+                                <span>طباعة / حفظ النشرة PDF</span>
+                              </button>
+                              <a
+                                href={buildWhatsAppPharmacyInquiryUrl(m.trade_name_ar || m.trade_name_en, m.strength)}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex h-9 items-center justify-center gap-1.5 rounded-lg bg-[#16a34a] px-3 text-xs font-extrabold text-white transition-colors hover:bg-[#15803d] whitespace-nowrap shrink-0"
+                              >
+                                <MessageCircle className="h-3.5 w-3.5 shrink-0" />
+                                <span>اسأل صيدلية على واتساب</span>
+                              </a>
                             </div>
-                            <span className="font-mono-num text-sm font-bold text-teal-700 dark:text-teal-400">
-                              {m.price_egp !== null ? `${m.price_egp} ج.م` : '—'}
+                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-teal-800 dark:text-teal-300">
+                              <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                              <span>راجع السعر الرسمي على العبوة أو في الصيدلية</span>
                             </span>
-                          </button>
+                          </div>
                         ))}
                       </div>
                     )}
@@ -657,7 +704,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                 <ul className="space-y-2 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
                   <li>• صوّر الروشتة في إضاءة جيدة وبشكل عمودي واضح دون اهتزاز.</li>
                   <li>• يقرأ المحرك الذكي الخط اليدوي والمطبوع ويستخرج أسماء الأدوية والتركيزات.</li>
-                  <li>• تتم مطابقة كل دواء تلقائياً مع القاعدة المصرية لعرض السعر بالجنيه المصري والبدائل.</li>
+                  <li>• تتم مطابقة كل دواء تلقائياً مع القاعدة المصرية لعرض النشرة الطبية الداخلية والبدائل.</li>
                 </ul>
                 <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-[11px] leading-relaxed text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200">
                   <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
@@ -685,258 +732,368 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
         </div>
       )}
 
-      {mode === 'package' && scanResult && (
-        <section className="space-y-6 rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 pb-4 dark:border-slate-800">
-            <div>
-              <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
-                نتائج التعرف على العبوة (OCR)
-              </h2>
-              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">{scanResult.ocrResult.confidenceNote}</p>
-            </div>
-            {(scanResult.ocrResult.detectedTradeName || scanResult.ocrResult.detectedActiveIngredient) && (
-              <button
-                type="button"
-                onClick={() =>
-                  onSearchInCatalog(
-                    scanResult.ocrResult.detectedTradeName || scanResult.ocrResult.detectedActiveIngredient
-                  )
-                }
-                className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-white dark:text-slate-900"
-              >
-                بحث في الفهرس عن «{scanResult.ocrResult.detectedTradeName || scanResult.ocrResult.detectedActiveIngredient}»
-              </button>
-            )}
-          </div>
+      {mode === 'package' && scanResult && (() => {
+        const detectedIngredient = (
+          scanResult.ocrResult.detectedActiveIngredient ||
+          scanResult.ocrResult.medicalSummary?.activeIngredientAndStrength ||
+          ''
+        ).trim();
+        const detectedStrength = (scanResult.ocrResult.detectedStrength || '').trim();
 
-          <dl className="grid grid-cols-1 gap-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
-            <div className="rounded-xl border border-slate-200 p-3.5 dark:border-slate-800">
-              <dt className="text-xs text-slate-500">الاسم التجاري المكتشف</dt>
-              <dd className="mt-1 font-bold text-slate-900 dark:text-white">
-                {scanResult.ocrResult.detectedTradeName || 'غير محدد'}
-              </dd>
-            </div>
-            <div className="rounded-xl border border-slate-200 p-3.5 dark:border-slate-800">
-              <dt className="text-xs text-slate-500">المادة الفعالة</dt>
-              <dd className="mt-1 font-bold text-slate-900 dark:text-white">
-                {scanResult.ocrResult.detectedActiveIngredient || 'غير محدد'}
-              </dd>
-            </div>
-            <div className="rounded-xl border border-slate-200 p-3.5 dark:border-slate-800">
-              <dt className="text-xs text-slate-500">التركيز والشكل</dt>
-              <dd className="mt-1 font-bold text-slate-900 dark:text-white">
-                {[scanResult.ocrResult.detectedStrength, scanResult.ocrResult.detectedDosageForm]
-                  .filter(Boolean)
-                  .join(' · ') || 'غير محدد'}
-              </dd>
-            </div>
-            <div className="rounded-xl border border-slate-200 p-3.5 dark:border-slate-800">
-              <dt className="text-xs text-slate-500">باركود مقروء</dt>
-              <dd className="font-mono-num mt-1 font-bold text-slate-900 dark:text-white" dir="ltr">
-                {scanResult.ocrResult.detectedBarcode || '—'}
-              </dd>
-            </div>
-          </dl>
+        // Hard safety guard: only allow DB drugs whose active ingredient strictly matches
+        // the detected single/compound active ingredient (when detected).
+        const strictMatchedLocalDrugs = detectedIngredient
+          ? scanResult.matchedDrugs.filter((d) =>
+              strictActiveIngredientsMatch(d.active_ingredient, detectedIngredient)
+            )
+          : scanResult.matchedDrugs;
 
-          {scanResult.ocrResult.medicalSummary && (
-            <div className="overflow-hidden rounded-2xl border border-teal-200 bg-gradient-to-b from-teal-50/60 to-white dark:border-teal-900/60 dark:from-teal-950/30 dark:to-slate-900">
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-teal-100 px-5 py-3.5 dark:border-teal-900/50">
-                <div className="flex items-center gap-2">
-                  <BookOpenCheck className="h-5 w-5 text-teal-700 dark:text-teal-400" />
-                  <h3 className="font-display text-base font-extrabold text-slate-900 dark:text-white">
-                    الملخص الطبي الكامل للدواء
-                  </h3>
-                </div>
-                {scanResult.matchedDrugs[0]?.price_egp !== null && scanResult.matchedDrugs[0]?.price_egp !== undefined ? (
-                  <span className="font-mono-num rounded-xl bg-emerald-600 px-3 py-1 text-xs font-extrabold text-white">
-                    السعر في مصر: {scanResult.matchedDrugs[0].price_egp.toFixed(2)} ج.م
-                  </span>
-                ) : null}
-              </div>
+        const strictDbEquivalents = detectedIngredient
+          ? strictMatchedLocalDrugs.filter((d) =>
+              detectedStrength ? strictDrugStrengthCompatible(d, detectedStrength) : true
+            )
+          : strictMatchedLocalDrugs;
 
-              <div className="grid grid-cols-1 gap-4 p-5 md:grid-cols-2">
-                <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-950/60">
-                  <div className="flex items-center gap-2 text-xs font-bold text-teal-800 dark:text-teal-300">
-                    <FlaskConical className="h-4 w-4" />
-                    <span>المادة الفعالة والتركيز المستنتجان</span>
-                  </div>
-                  <p className="mt-1.5 text-sm font-bold text-slate-900 dark:text-white" dir="ltr">
-                    {scanResult.ocrResult.medicalSummary.activeIngredientAndStrength}
+        const searchLabel = [
+          scanResult.ocrResult.detectedTradeName || scanResult.ocrResult.detectedActiveIngredient,
+          scanResult.ocrResult.detectedStrength,
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .trim();
+
+        const googleInfoSearchUrl = `https://www.google.com/search?q=${encodeURIComponent(
+          `${searchLabel || 'دواء'} النشرة الطبية في مصر`
+        )}`;
+
+        const scannedOcrLeafletTarget: LeafletTargetDrug | null =
+          strictMatchedLocalDrugs[0]
+            ? toLeafletTarget(strictMatchedLocalDrugs[0])
+            : scanResult.ocrResult.detectedTradeName || detectedIngredient
+            ? {
+                trade_name_ar:
+                  scanResult.ocrResult.detectedTradeName || detectedIngredient || 'الدواء المصور',
+                trade_name_en:
+                  scanResult.ocrResult.detectedTradeName || detectedIngredient || 'Scanned Drug',
+                active_ingredient: detectedIngredient,
+                strength: detectedStrength,
+                dosage_form: scanResult.ocrResult.detectedDosageForm || '',
+                indications: scanResult.ocrResult.medicalSummary?.indications || '',
+                dosage_administration: scanResult.ocrResult.medicalSummary?.dosageSummary || '',
+                side_effects: scanResult.ocrResult.medicalSummary?.sideEffects || '',
+                contraindications: scanResult.ocrResult.medicalSummary?.contraindicationsAndWarnings || '',
+                warnings: scanResult.ocrResult.medicalSummary?.contraindicationsAndWarnings || '',
+              }
+            : null;
+
+        return (
+          <section className="space-y-6 rounded-3xl border border-slate-200/85 bg-white p-6 shadow-[0_4px_24px_-8px_rgba(15,23,42,0.07)] dark:border-slate-800 dark:bg-slate-900">
+            <div className="space-y-3 border-b border-slate-100 pb-4 dark:border-slate-800">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h2 className="font-display text-xl font-extrabold text-slate-900 dark:text-white">
+                    {scanResult.ocrResult.detectedTradeName ||
+                      scanResult.ocrResult.detectedActiveIngredient ||
+                      'نتائج التعرف على العبوة (OCR)'}
+                  </h2>
+                  <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                    {scanResult.ocrResult.confidenceNote}
                   </p>
                 </div>
 
-                {scanResult.ocrResult.medicalSummary.dosageSummary && (
-                  <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-950/60">
-                    <div className="flex items-center gap-2 text-xs font-bold text-sky-800 dark:text-sky-300">
-                      <Info className="h-4 w-4" />
-                      <span>الجرعة المعتادة المرجعية</span>
-                    </div>
-                    <p className="mt-1.5 text-xs leading-6 text-slate-700 dark:text-slate-300">
-                      {scanResult.ocrResult.medicalSummary.dosageSummary}
-                    </p>
-                  </div>
-                )}
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="inline-flex items-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50/80 px-3 py-1.5 text-xs font-bold text-teal-800 dark:border-teal-800 dark:bg-teal-950/50 dark:text-teal-300">
+                    <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-600" />
+                    <span>راجع السعر الرسمي على العبوة أو في الصيدلية</span>
+                  </span>
+                  {(scanResult.ocrResult.detectedTradeName || scanResult.ocrResult.detectedActiveIngredient) && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onSearchInCatalog(
+                          scanResult.ocrResult.detectedTradeName || scanResult.ocrResult.detectedActiveIngredient
+                        )
+                      }
+                      className="rounded-xl bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-white dark:text-slate-900"
+                    >
+                      بحث في الفهرس عن «{scanResult.ocrResult.detectedTradeName || scanResult.ocrResult.detectedActiveIngredient}»
+                    </button>
+                  )}
+                </div>
+              </div>
 
-                {scanResult.ocrResult.medicalSummary.indications && (
+              {/* Prominent Top-of-Card Primary Action Row directly under the detected drug name */}
+              {scannedOcrLeafletTarget && (
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => openLeafletModal(scannedOcrLeafletTarget, false)}
+                    className="inline-flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-2xl bg-gradient-to-l from-[#064e3b] via-teal-700 to-emerald-600 px-5 py-2.5 text-sm font-extrabold text-white shadow-[0_8px_20px_-4px_rgba(13,148,136,0.45)] transition-all duration-200 hover:-translate-y-0.5 hover:from-[#022c22] hover:to-emerald-700 active:scale-[0.98] whitespace-nowrap"
+                  >
+                    <BookOpen className="h-4 w-4 shrink-0" />
+                    <span>قراءة النشرة الداخلية الكاملة</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openLeafletModal(scannedOcrLeafletTarget, true)}
+                    className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-2xl border border-teal-200 bg-teal-50/90 px-4 py-2.5 text-xs font-bold text-teal-900 shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:border-teal-400 hover:bg-teal-100 active:scale-[0.98] dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-200 dark:hover:bg-teal-950 whitespace-nowrap shrink-0 sm:text-sm"
+                  >
+                    <Printer className="h-4 w-4 shrink-0" />
+                    <span>طباعة / حفظ النشرة PDF</span>
+                  </button>
+                  <a
+                    href={buildWhatsAppPharmacyInquiryUrl(
+                      scanResult.ocrResult.detectedTradeName ||
+                        scannedOcrLeafletTarget.trade_name_ar ||
+                        scannedOcrLeafletTarget.trade_name_en,
+                      detectedStrength || scannedOcrLeafletTarget.strength
+                    )}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-2xl bg-[#16a34a] px-4 py-2.5 text-xs font-extrabold text-white shadow-[0_8px_20px_-6px_rgba(22,163,74,0.48)] transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#15803d] active:scale-[0.98] whitespace-nowrap shrink-0 sm:text-sm"
+                  >
+                    <MessageCircle className="h-4 w-4 shrink-0" />
+                    <span>اسأل صيدلية على واتساب</span>
+                  </a>
+                </div>
+              )}
+            </div>
+
+            <dl className="grid grid-cols-1 gap-4 text-sm sm:grid-cols-2 lg:grid-cols-4">
+              <div className="rounded-xl border border-slate-200 p-3.5 dark:border-slate-800">
+                <dt className="text-xs text-slate-500">الاسم التجاري المكتشف</dt>
+                <dd className="mt-1 font-bold text-slate-900 dark:text-white">
+                  {scanResult.ocrResult.detectedTradeName || 'غير محدد'}
+                </dd>
+              </div>
+              <div className="rounded-xl border border-slate-200 p-3.5 dark:border-slate-800">
+                <dt className="text-xs text-slate-500">المادة الفعالة</dt>
+                <dd className="mt-1 font-bold text-slate-900 dark:text-white">
+                  {scanResult.ocrResult.detectedActiveIngredient || 'غير محدد'}
+                </dd>
+              </div>
+              <div className="rounded-xl border border-slate-200 p-3.5 dark:border-slate-800">
+                <dt className="text-xs text-slate-500">التركيز والشكل</dt>
+                <dd className="mt-1 font-bold text-slate-900 dark:text-white">
+                  {[scanResult.ocrResult.detectedStrength, scanResult.ocrResult.detectedDosageForm]
+                    .filter(Boolean)
+                    .join(' · ') || 'غير محدد'}
+                </dd>
+              </div>
+              <div className="rounded-xl border border-slate-200 p-3.5 dark:border-slate-800">
+                <dt className="text-xs text-slate-500">باركود مقروء</dt>
+                <dd className="font-mono-num mt-1 font-bold text-slate-900 dark:text-white" dir="ltr">
+                  {scanResult.ocrResult.detectedBarcode || '—'}
+                </dd>
+              </div>
+            </dl>
+
+            {scanResult.ocrResult.medicalSummary && (
+              <div className="overflow-hidden rounded-2xl border border-teal-200 bg-gradient-to-b from-teal-50/60 to-white dark:border-teal-900/60 dark:from-teal-950/30 dark:to-slate-900">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b border-teal-100 px-5 py-3.5 dark:border-teal-900/50">
+                  <div className="flex items-center gap-2">
+                    <BookOpenCheck className="h-5 w-5 text-teal-700 dark:text-teal-400" />
+                    <h3 className="font-display text-base font-extrabold text-slate-900 dark:text-white">
+                      الملخص الطبي الكامل للدواء
+                    </h3>
+                  </div>
+                  <span className="inline-flex items-center gap-1 rounded-xl border border-teal-200 bg-white px-3 py-1 text-xs font-bold text-teal-800 dark:border-teal-800 dark:bg-slate-900 dark:text-teal-300">
+                    <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
+                    <span>راجع السعر الرسمي على العبوة أو في الصيدلية</span>
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 gap-4 p-5 md:grid-cols-2">
                   <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-950/60">
                     <div className="flex items-center gap-2 text-xs font-bold text-teal-800 dark:text-teal-300">
-                      <Stethoscope className="h-4 w-4" />
-                      <span>دواعي الاستعمال</span>
+                      <FlaskConical className="h-4 w-4" />
+                      <span>المادة الفعالة والتركيز المستنتجان</span>
                     </div>
-                    <p className="mt-1.5 whitespace-pre-line text-xs leading-6 text-slate-700 dark:text-slate-300">
-                      {scanResult.ocrResult.medicalSummary.indications}
+                    <p className="mt-1.5 text-sm font-bold text-slate-900 dark:text-white" dir="ltr">
+                      {scanResult.ocrResult.medicalSummary.activeIngredientAndStrength}
                     </p>
                   </div>
-                )}
 
-                {scanResult.ocrResult.medicalSummary.sideEffects && (
-                  <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-950/60">
-                    <div className="flex items-center gap-2 text-xs font-bold text-amber-800 dark:text-amber-300">
-                      <ShieldAlert className="h-4 w-4" />
-                      <span>الأعراض الجانبية المحتملة</span>
+                  {scanResult.ocrResult.medicalSummary.dosageSummary && (
+                    <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-950/60">
+                      <div className="flex items-center gap-2 text-xs font-bold text-sky-800 dark:text-sky-300">
+                        <Info className="h-4 w-4" />
+                        <span>الجرعة المعتادة المرجعية</span>
+                      </div>
+                      <p className="mt-1.5 text-xs leading-6 text-slate-700 dark:text-slate-300">
+                        {scanResult.ocrResult.medicalSummary.dosageSummary}
+                      </p>
                     </div>
-                    <p className="mt-1.5 whitespace-pre-line text-xs leading-6 text-slate-700 dark:text-slate-300">
-                      {scanResult.ocrResult.medicalSummary.sideEffects}
-                    </p>
-                  </div>
-                )}
+                  )}
 
-                {scanResult.ocrResult.medicalSummary.contraindicationsAndWarnings && (
-                  <div className="rounded-xl border border-red-200 bg-red-50/40 p-4 md:col-span-2 dark:border-red-900/50 dark:bg-red-950/20">
-                    <div className="flex items-center gap-2 text-xs font-bold text-red-700 dark:text-red-400">
-                      <Ban className="h-4 w-4" />
-                      <span>موانع الاستخدام والتحذيرات</span>
+                  {scanResult.ocrResult.medicalSummary.indications && (
+                    <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-950/60">
+                      <div className="flex items-center gap-2 text-xs font-bold text-teal-800 dark:text-teal-300">
+                        <Stethoscope className="h-4 w-4" />
+                        <span>دواعي الاستعمال</span>
+                      </div>
+                      <p className="mt-1.5 whitespace-pre-line text-xs leading-6 text-slate-700 dark:text-slate-300">
+                        {scanResult.ocrResult.medicalSummary.indications}
+                      </p>
                     </div>
-                    <p className="mt-1.5 whitespace-pre-line text-xs leading-6 text-slate-800 dark:text-slate-200">
-                      {scanResult.ocrResult.medicalSummary.contraindicationsAndWarnings}
-                    </p>
-                  </div>
-                )}
+                  )}
 
-                {(() => {
-                  const egyptianAlts = Array.from(
-                    new Set([
-                      ...scanResult.matchedDrugs.flatMap((d) => d.alternatives || []),
-                      ...(scanResult.ocrResult.medicalSummary?.egyptianAlternatives || []),
-                    ])
-                  ).filter(Boolean);
-                  if (egyptianAlts.length === 0) return null;
-                  return (
+                  {scanResult.ocrResult.medicalSummary.sideEffects && (
+                    <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-950/60">
+                      <div className="flex items-center gap-2 text-xs font-bold text-amber-800 dark:text-amber-300">
+                        <ShieldAlert className="h-4 w-4" />
+                        <span>الأعراض الجانبية المحتملة</span>
+                      </div>
+                      <p className="mt-1.5 whitespace-pre-line text-xs leading-6 text-slate-700 dark:text-slate-300">
+                        {scanResult.ocrResult.medicalSummary.sideEffects}
+                      </p>
+                    </div>
+                  )}
+
+                  {scanResult.ocrResult.medicalSummary.contraindicationsAndWarnings && (
+                    <div className="rounded-xl border border-red-200 bg-red-50/40 p-4 md:col-span-2 dark:border-red-900/50 dark:bg-red-950/20">
+                      <div className="flex items-center gap-2 text-xs font-bold text-red-700 dark:text-red-400">
+                        <Ban className="h-4 w-4" />
+                        <span>موانع الاستخدام والتحذيرات</span>
+                      </div>
+                      <p className="mt-1.5 whitespace-pre-line text-xs leading-6 text-slate-800 dark:text-slate-200">
+                        {scanResult.ocrResult.medicalSummary.contraindicationsAndWarnings}
+                      </p>
+                    </div>
+                  )}
+
+                  {strictDbEquivalents.length > 0 && (
                     <div className="rounded-xl border border-slate-200 bg-white p-4 md:col-span-2 dark:border-slate-800 dark:bg-slate-950/60">
                       <p className="text-xs font-bold text-slate-800 dark:text-slate-200">
-                        البدائل والمثائل المتاحة في مصر (اضغط للبحث عن البديل وسعره):
+                        المثائل المتاحة من قاعدة البيانات (بنفس المادة الفعالة):
                       </p>
                       <div className="mt-2.5 flex flex-wrap gap-2">
-                        {egyptianAlts.slice(0, 8).map((alt) => (
+                        {strictDbEquivalents.slice(0, 8).map((eq) => (
                           <button
-                            key={alt}
+                            key={eq.id}
                             type="button"
-                            onClick={() => onSearchInCatalog(alt)}
-                            dir="ltr"
-                            className="rounded-lg border border-teal-200 bg-teal-50 px-3 py-1.5 text-xs font-semibold text-teal-800 transition-colors hover:border-teal-600 hover:bg-teal-100 dark:border-teal-800 dark:bg-teal-950/50 dark:text-teal-300"
+                            onClick={() => onSelectDrug(eq.id)}
+                            className="inline-flex items-center gap-2 rounded-lg border border-teal-200 bg-teal-50 px-3 py-1.5 text-xs font-semibold text-teal-900 transition-colors hover:border-teal-600 hover:bg-teal-100 dark:border-teal-800 dark:bg-teal-950/50 dark:text-teal-200"
                           >
-                            {alt}
+                            <span>{eq.trade_name_ar}</span>
+                            {eq.strength && (
+                              <span className="font-mono-num text-[11px] opacity-80" dir="ltr">
+                                ({eq.strength})
+                              </span>
+                            )}
                           </button>
                         ))}
                       </div>
                     </div>
-                  );
-                })()}
-              </div>
-            </div>
-          )}
-
-          {scanResult.ocrResult.extractedText && (
-            <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-950">
-              <p className="text-xs font-semibold text-slate-500">النص الكامل المستخرج:</p>
-              <p className="mt-1.5 whitespace-pre-wrap text-xs leading-relaxed text-slate-700 dark:text-slate-300">
-                {scanResult.ocrResult.extractedText}
-              </p>
-            </div>
-          )}
-
-          <div>
-            <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-              الأدوية المطابقة بالأسعار في مصر ({scanResult.matchedDrugs.length + (scanResult.globalDrugs?.length || 0) + (scanResult.aiFallbackDrug ? 1 : 0)})
-            </h3>
-            {scanResult.matchedDrugs.length > 0 && (
-              <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
-                {scanResult.matchedDrugs.map((drug) => (
-                  <button
-                    key={drug.id}
-                    type="button"
-                    onClick={() => onSelectDrug(drug.id)}
-                    className="flex items-center justify-between rounded-xl border border-slate-200 p-4 text-right transition-colors hover:border-teal-600 dark:border-slate-800"
-                  >
-                    <div>
-                      <p className="font-bold text-slate-900 dark:text-white">{drug.trade_name_ar}</p>
-                      <p className="text-xs text-slate-500">
-                        {drug.trade_name_en} · {drug.strength} · {drug.dosage_form}
-                      </p>
-                    </div>
-                    <span className="font-mono-num text-sm font-bold text-teal-700 dark:text-teal-400">
-                      {drug.price_egp !== null ? `${drug.price_egp.toFixed(2)} ج.م` : '—'}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            )}
-
-            {scanResult.globalDrugs && scanResult.globalDrugs.length > 0 && (
-              <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
-                {scanResult.globalDrugs.map((g) => (
-                  <button
-                    key={g.id}
-                    type="button"
-                    onClick={() => onSelectHybridDrug(g)}
-                    className="flex items-center justify-between rounded-xl border border-slate-200 p-4 text-right transition-colors hover:border-teal-600 dark:border-slate-800"
-                  >
-                    <div>
-                      <p className="text-[11px] font-semibold text-teal-700 dark:text-teal-400">{g.sourceLabel}</p>
-                      <p className="font-bold text-slate-900 dark:text-white">{g.trade_name_ar}</p>
-                      <p className="text-xs text-slate-500">{g.active_ingredient}</p>
-                    </div>
-                    <span className="text-xs font-semibold text-amber-700">عرض النشرة</span>
-                  </button>
-                ))}
-              </div>
-            )}
-
-            {scanResult.aiFallbackDrug && (
-              <button
-                type="button"
-                onClick={() => onSelectHybridDrug(scanResult.aiFallbackDrug!)}
-                className="mt-3 flex w-full items-center justify-between rounded-xl border border-amber-300 bg-amber-50 p-4 text-right dark:border-amber-800 dark:bg-amber-950/40"
-              >
-                <div>
-                  <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
-                    {scanResult.aiFallbackDrug.sourceLabel}
-                  </p>
-                  <p className="font-bold text-slate-900 dark:text-white">{scanResult.aiFallbackDrug.trade_name_ar}</p>
-                  <p className="text-xs text-slate-600 dark:text-slate-300">
-                    {scanResult.aiFallbackDrug.active_ingredient}
-                  </p>
+                  )}
                 </div>
-                <span className="text-xs font-semibold text-teal-700 dark:text-teal-400">عرض البطاقة الكاملة</span>
-              </button>
+              </div>
             )}
 
-            {scanResult.matchedDrugs.length === 0 &&
-              (!scanResult.globalDrugs || scanResult.globalDrugs.length === 0) &&
-              !scanResult.aiFallbackDrug && (
-                <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
-                  لم يتم التعرف على دواء مطابق؛ حاول تقريب الكاميرا من اسم الدواء بوضوح.
+            {scanResult.ocrResult.extractedText && (
+              <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-slate-950">
+                <p className="text-xs font-semibold text-slate-500">النص الكامل المستخرج:</p>
+                <p className="mt-1.5 whitespace-pre-wrap text-xs leading-relaxed text-slate-700 dark:text-slate-300">
+                  {scanResult.ocrResult.extractedText}
                 </p>
+              </div>
+            )}
+
+            <div>
+              <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+                الأدوية المطابقة في قاعدة البيانات ({strictMatchedLocalDrugs.length})
+              </h3>
+              {strictMatchedLocalDrugs.length > 0 ? (
+                <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {strictMatchedLocalDrugs.map((drug) => (
+                    <div
+                      key={drug.id}
+                      className="flex flex-col justify-between gap-3 rounded-xl border border-slate-200 p-4 text-right transition-colors hover:border-teal-600 dark:border-slate-800"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => onSelectDrug(drug.id)}
+                        className="w-full text-right focus:outline-none"
+                      >
+                        <p className="font-bold text-slate-900 dark:text-white">{drug.trade_name_ar}</p>
+                        <p className="text-xs text-slate-500">
+                          {drug.trade_name_en} · {drug.strength} · {drug.dosage_form}
+                        </p>
+                      </button>
+
+                      {/* Prominent Action Row directly beneath the drug name */}
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => openLeafletModal(toLeafletTarget(drug), false)}
+                          className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-lg bg-gradient-to-l from-teal-700 via-emerald-700 to-teal-600 px-3 text-xs font-bold text-white transition-colors hover:from-teal-800 hover:to-emerald-700 whitespace-nowrap"
+                        >
+                          <BookOpen className="h-3.5 w-3.5 shrink-0" />
+                          <span>قراءة النشرة الداخلية الكاملة</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openLeafletModal(toLeafletTarget(drug), true)}
+                          className="inline-flex min-h-[38px] items-center justify-center gap-1 rounded-lg border border-teal-300 bg-teal-50 px-3 text-xs font-bold text-teal-900 transition-colors hover:bg-teal-100 dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-200 whitespace-nowrap shrink-0"
+                        >
+                          <Printer className="h-3.5 w-3.5 shrink-0" />
+                          <span>طباعة / حفظ النشرة PDF</span>
+                        </button>
+                        <a
+                          href={buildWhatsAppPharmacyInquiryUrl(drug.trade_name_ar || drug.trade_name_en, drug.strength)}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex min-h-[38px] items-center justify-center gap-1.5 rounded-lg bg-[#16a34a] px-3 text-xs font-extrabold text-white transition-colors hover:bg-[#15803d] whitespace-nowrap shrink-0"
+                        >
+                          <MessageCircle className="h-3.5 w-3.5 shrink-0" />
+                          <span>اسأل صيدلية على واتساب</span>
+                        </a>
+                      </div>
+
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <p className="text-[11px] font-medium text-teal-700 dark:text-teal-400" dir="ltr">
+                          {drug.active_ingredient}
+                        </p>
+                        <span className="inline-flex items-center gap-1 rounded-lg border border-teal-200 bg-teal-50/70 px-2.5 py-1 text-[11px] font-semibold text-teal-800 dark:border-teal-800 dark:bg-teal-950/50 dark:text-teal-300">
+                          <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                          <span>راجع السعر الرسمي على العبوة أو في الصيدلية</span>
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              ) : (
+                <div className="mt-3 flex flex-col gap-3 rounded-xl border border-amber-200 bg-amber-50/70 p-4 sm:flex-row sm:items-center sm:justify-between dark:border-amber-900/60 dark:bg-amber-950/30">
+                  <div>
+                    <p className="text-sm font-bold text-amber-950 dark:text-amber-200">
+                      هذا الصنف غير مسجل بعد في قاعدة البيانات المحلية
+                    </p>
+                    <p className="mt-0.5 text-xs text-amber-800 dark:text-amber-300">
+                      راجع السعر الرسمي على العبوة أو في الصيدلية، ولقد منعنا عرض أصناف تختلف في المادة الفعالة أو التركيبة.
+                    </p>
+                  </div>
+                  <a
+                    href={googleInfoSearchUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 py-2.5 text-xs font-bold text-white shadow-xs transition-colors hover:bg-teal-800"
+                  >
+                    <Search className="h-4 w-4" />
+                    <span>بحث إضافي على جوجل</span>
+                    <ExternalLink className="h-3.5 w-3.5" />
+                  </a>
+                </div>
               )}
-          </div>
-        </section>
-      )}
+            </div>
+          </section>
+        );
+      })()}
 
       {/* AI Prescription Reader Results */}
       {mode === 'prescription' && rxLoading && (
         <div className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-white p-6 text-sm text-slate-700 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-200">
           <Loader2 className="h-5 w-5 animate-spin text-teal-700" />
-          <span>جاري فك خط الروشتة واستخراج الأدوية ومطابقة أسعارها وبدائلها من قاعدة البيانات...</span>
+          <span>جاري فك خط الروشتة واستخراج الأدوية ومطابقة نشراتها الطبية وبدائلها من قاعدة البيانات...</span>
         </div>
       )}
 
@@ -976,17 +1133,26 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
           ) : (
             <div className="space-y-4">
               {rxResult.medications.map((med, index) => {
-                const altNames = Array.from(
-                  new Set([
-                    ...med.extracted.suggestedAlternatives,
-                    ...med.localMatches.flatMap((m) => m.alternatives || []),
-                  ])
-                ).filter(Boolean);
+                const rxGoogleSearchUrl = `https://www.google.com/search?q=${encodeURIComponent(
+                  `${med.extracted.normalizedNameEn || med.extracted.normalizedNameAr} ${med.extracted.strengthOrDose || ''} النشرة الطبية`.trim()
+                )}`;
+
+                const rxLeafletTarget: LeafletTargetDrug = med.localMatches[0]
+                  ? toLeafletTarget(med.localMatches[0])
+                  : med.fallbackInfo
+                  ? toLeafletTarget(med.fallbackInfo)
+                  : {
+                      trade_name_ar: med.extracted.normalizedNameAr,
+                      trade_name_en: med.extracted.normalizedNameEn,
+                      active_ingredient: '',
+                      strength: med.extracted.strengthOrDose || '',
+                      dosage_form: med.extracted.dosageForm || '',
+                    };
 
                 return (
                   <div
                     key={`${med.extracted.rawName}-${index}`}
-                    className="rounded-2xl border border-slate-200 bg-slate-50/70 p-5 dark:border-slate-800 dark:bg-slate-950"
+                    className="space-y-3 rounded-2xl border border-slate-200 bg-slate-50/70 p-5 dark:border-slate-800 dark:bg-slate-950"
                   >
                     <div className="flex flex-wrap items-start justify-between gap-3">
                       <div className="flex items-start gap-3">
@@ -1003,102 +1169,158 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                               ? ` (المكتوب: ${med.extracted.rawName})`
                               : ''}
                           </p>
-                          {(med.extracted.strengthOrDose ||
-                            med.extracted.dosageForm ||
-                            med.extracted.frequencyNote) && (
-                            <p className="mt-1 text-xs text-slate-600 dark:text-slate-300">
-                              {[med.extracted.strengthOrDose, med.extracted.dosageForm, med.extracted.frequencyNote]
-                                .filter(Boolean)
-                                .join(' · ')}
-                            </p>
-                          )}
                         </div>
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onSearchInCatalog(med.extracted.normalizedNameEn || med.extracted.normalizedNameAr)
-                        }
-                        className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
-                      >
-                        بحث في الفهرس
-                      </button>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="inline-flex items-center gap-1 rounded-lg border border-teal-200 bg-white px-2.5 py-1 text-[11px] font-semibold text-teal-800 dark:border-teal-800 dark:bg-slate-900 dark:text-teal-300">
+                          <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                          <span>راجع السعر الرسمي على العبوة أو في الصيدلية</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onSearchInCatalog(med.extracted.normalizedNameEn || med.extracted.normalizedNameAr)
+                          }
+                          className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                        >
+                          بحث في الفهرس
+                        </button>
+                      </div>
                     </div>
 
+                    {/* Prominent Action Row directly under the medication name */}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => openLeafletModal(rxLeafletTarget, false)}
+                        className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-[#064e3b] via-teal-700 to-emerald-600 px-4 py-2 text-xs font-extrabold text-white shadow-[0_6px_18px_-4px_rgba(13,148,136,0.42)] transition-all duration-200 hover:-translate-y-0.5 hover:from-[#022c22] hover:to-emerald-700 whitespace-nowrap"
+                      >
+                        <BookOpen className="h-4 w-4 shrink-0" />
+                        <span>قراءة النشرة الداخلية الكاملة</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => openLeafletModal(rxLeafletTarget, true)}
+                        className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50/90 px-4 py-2 text-xs font-bold text-teal-900 transition-colors hover:border-teal-400 hover:bg-teal-100 dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-200 whitespace-nowrap shrink-0"
+                      >
+                        <Printer className="h-4 w-4 shrink-0" />
+                        <span>طباعة / حفظ النشرة PDF</span>
+                      </button>
+                      <a
+                        href={buildWhatsAppPharmacyInquiryUrl(
+                          med.extracted.normalizedNameAr || med.extracted.normalizedNameEn,
+                          med.extracted.strengthOrDose
+                        )}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl bg-[#16a34a] px-4 py-2 text-xs font-extrabold text-white shadow-xs transition-colors hover:bg-[#15803d] whitespace-nowrap shrink-0"
+                      >
+                        <MessageCircle className="h-4 w-4 shrink-0" />
+                        <span>اسأل صيدلية على واتساب</span>
+                      </a>
+                    </div>
+
+                    {(med.extracted.strengthOrDose ||
+                      med.extracted.dosageForm ||
+                      med.extracted.frequencyNote) && (
+                      <p className="text-xs text-slate-600 dark:text-slate-300">
+                        {[med.extracted.strengthOrDose, med.extracted.dosageForm, med.extracted.frequencyNote]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </p>
+                    )}
+
                     {/* Matched Egyptian DB products */}
-                    {med.localMatches.length > 0 && (
-                      <div className="mt-4 space-y-2">
+                    {med.localMatches.length > 0 ? (
+                      <div className="space-y-2 pt-1">
                         <p className="text-xs font-semibold text-teal-700 dark:text-teal-400">
-                          الأسعار المسجلة في القاعدة المصرية:
+                          الأصناف والمثائل المسجلة في القاعدة المصرية:
                         </p>
                         <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
                           {med.localMatches.map((local) => (
-                            <button
+                            <div
                               key={local.id}
-                              type="button"
-                              onClick={() => onSelectDrug(local.id)}
-                              className="flex items-center justify-between rounded-xl border border-teal-200 bg-white p-3.5 text-right transition-colors hover:border-teal-600 dark:border-teal-900 dark:bg-slate-900"
+                              className="flex flex-col justify-between gap-2.5 rounded-xl border border-teal-200 bg-white p-3.5 text-right transition-colors hover:border-teal-600 dark:border-teal-900 dark:bg-slate-900"
                             >
-                              <div>
+                              <button
+                                type="button"
+                                onClick={() => onSelectDrug(local.id)}
+                                className="w-full text-right focus:outline-none"
+                              >
                                 <p className="text-sm font-bold text-slate-900 dark:text-white">{local.trade_name_ar}</p>
                                 <p className="text-xs text-slate-500">
-                                  {local.trade_name_en} · {local.dosage_form}
+                                  {local.trade_name_en} · {local.strength} · {local.dosage_form}
                                 </p>
+                              </button>
+
+                              {/* Prominent Action Row directly under local match drug name */}
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => openLeafletModal(toLeafletTarget(local), false)}
+                                  className="inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-lg bg-gradient-to-l from-teal-700 via-emerald-700 to-teal-600 px-2.5 text-[11px] font-bold text-white transition-colors hover:from-teal-800 hover:to-emerald-700 whitespace-nowrap"
+                                >
+                                  <BookOpen className="h-3.5 w-3.5 shrink-0" />
+                                  <span>قراءة النشرة الداخلية الكاملة</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => openLeafletModal(toLeafletTarget(local), true)}
+                                  className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-teal-300 bg-teal-50 px-2.5 text-[11px] font-bold text-teal-900 hover:bg-teal-100 dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-200 whitespace-nowrap shrink-0"
+                                >
+                                  <Printer className="h-3.5 w-3.5 shrink-0" />
+                                  <span>طباعة / حفظ النشرة PDF</span>
+                                </button>
+                                <a
+                                  href={buildWhatsAppPharmacyInquiryUrl(
+                                    local.trade_name_ar || local.trade_name_en,
+                                    local.strength
+                                  )}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="inline-flex h-8 items-center justify-center gap-1 rounded-lg bg-[#16a34a] px-2.5 text-[11px] font-extrabold text-white transition-colors hover:bg-[#15803d] whitespace-nowrap shrink-0"
+                                >
+                                  <MessageCircle className="h-3.5 w-3.5 shrink-0" />
+                                  <span>اسأل صيدلية على واتساب</span>
+                                </a>
                               </div>
-                              <div className="text-left">
-                                {local.price_egp !== null ? (
-                                  <span className="font-mono-num text-sm font-bold text-teal-700 dark:text-teal-400">
-                                    {local.price_egp.toFixed(2)} ج.م
-                                  </span>
-                                ) : (
-                                  <span className="text-xs text-slate-400">قيد التحديث</span>
-                                )}
+
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <p className="text-[11px] text-teal-700 dark:text-teal-400" dir="ltr">
+                                  {local.active_ingredient}
+                                </p>
+                                <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-teal-800 dark:text-teal-300">
+                                  <ShieldCheck className="h-3 w-3 shrink-0 text-emerald-600" />
+                                  <span>راجع السعر الرسمي على العبوة أو في الصيدلية</span>
+                                </span>
                               </div>
-                            </button>
+                            </div>
                           ))}
                         </div>
                       </div>
-                    )}
-
-                    {/* Fallback AI Info when not in Local DB */}
-                    {med.localMatches.length === 0 && med.fallbackInfo && (
-                      <button
-                        type="button"
-                        onClick={() => onSelectHybridDrug(med.fallbackInfo!)}
-                        className="mt-4 flex w-full items-center justify-between rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-right dark:border-amber-800 dark:bg-amber-950/40"
-                      >
+                    ) : (
+                      <div className="flex flex-col gap-2.5 rounded-xl border border-amber-200 bg-amber-50/70 p-3.5 sm:flex-row sm:items-center sm:justify-between dark:border-amber-900/60 dark:bg-amber-950/30">
                         <div>
-                          <p className="text-xs font-bold text-slate-900 dark:text-white">
-                            {med.fallbackInfo.trade_name_ar} ({med.fallbackInfo.active_ingredient})
+                          <p className="text-xs font-bold text-amber-950 dark:text-amber-200">
+                            هذا الصنف غير مسجل بعد في قاعدة البيانات المحلية — راجع السعر الرسمي على العبوة أو في الصيدلية
                           </p>
-                          <p className="text-[11px] text-amber-800 dark:text-amber-300">
-                            غير مسجل محلياً — اضغط لعرض البطاقة العلمية المرجعية
-                          </p>
+                          {med.fallbackInfo?.active_ingredient && (
+                            <p className="mt-0.5 text-[11px] text-amber-800 dark:text-amber-300" dir="ltr">
+                              {med.fallbackInfo.active_ingredient}
+                            </p>
+                          )}
                         </div>
-                        <span className="text-xs font-semibold text-teal-700 dark:text-teal-400">عرض التفاصيل</span>
-                      </button>
-                    )}
-
-                    {/* Clickable Alternatives */}
-                    {altNames.length > 0 && (
-                      <div className="mt-4 border-t border-slate-200 pt-3 dark:border-slate-800">
-                        <p className="mb-1.5 text-[11px] font-semibold text-slate-500 dark:text-slate-400">
-                          البدائل المقترحة (اضغط للبحث الفوري عن البديل وسعره):
-                        </p>
-                        <div className="flex flex-wrap gap-1.5">
-                          {altNames.slice(0, 6).map((alt) => (
-                            <button
-                              key={alt}
-                              type="button"
-                              onClick={() => onSearchInCatalog(alt)}
-                              dir="ltr"
-                              className="rounded-lg border border-slate-200 bg-white px-3 py-1 text-xs font-semibold text-teal-700 hover:border-teal-600 hover:bg-teal-50 dark:border-slate-700 dark:bg-slate-900 dark:text-teal-400"
-                            >
-                              {alt}
-                            </button>
-                          ))}
-                        </div>
+                        <a
+                          href={rxGoogleSearchUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-teal-700 px-3 py-2 text-xs font-bold text-white hover:bg-teal-800"
+                        >
+                          <Search className="h-3.5 w-3.5" />
+                          <span>بحث إضافي على جوجل</span>
+                          <ExternalLink className="h-3 w-3" />
+                        </a>
                       </div>
                     )}
                   </div>
@@ -1108,6 +1330,16 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
           )}
         </section>
       )}
+
+      <DrugLeafletModal
+        drug={leafletModalTarget}
+        isOpen={Boolean(leafletModalTarget)}
+        autoPrint={leafletAutoPrint}
+        onClose={() => {
+          setLeafletModalTarget(null);
+          setLeafletAutoPrint(false);
+        }}
+      />
     </div>
   );
 };

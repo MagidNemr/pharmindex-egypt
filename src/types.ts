@@ -73,12 +73,17 @@ export interface DrugLeafletData {
   active_ingredient?: string;
   strength?: string;
   manufacturer?: string;
+  composition?: string;
+  pharmacological_properties?: string;
   indications: string;
   dosage_administration: string;
+  dosage_adults?: string;
+  dosage_children?: string;
   side_effects: string;
   contraindications: string;
   warnings: string;
   drug_interactions?: string;
+  storage_conditions?: string;
   cachedAt?: string;
 }
 
@@ -214,6 +219,8 @@ export interface PrescriptionScanResponse {
 export interface DrugInteractionResult {
   drugA: string;
   drugB: string;
+  drugC?: string;
+  drugs?: string[];
   severity: 'none' | 'mild' | 'moderate' | 'severe';
   severityLabelAr: string;
   summaryAr: string;

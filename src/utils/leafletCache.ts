@@ -104,37 +104,69 @@ export function prewarmLeafletFromOcr(ocr: OcrScanResult) {
   );
 }
 
+export function isCompletePackageInsert(leaflet: DrugLeafletData | null | undefined): boolean {
+  if (!leaflet) return false;
+  return Boolean(
+    leaflet.indications &&
+      leaflet.indications.trim() &&
+      leaflet.dosage_administration &&
+      leaflet.dosage_administration.trim() &&
+      leaflet.side_effects &&
+      leaflet.side_effects.trim() &&
+      (leaflet.contraindications?.trim() || leaflet.warnings?.trim()) &&
+      leaflet.pharmacological_properties &&
+      leaflet.pharmacological_properties.trim() &&
+      leaflet.storage_conditions &&
+      leaflet.storage_conditions.trim() &&
+      leaflet.drug_interactions &&
+      leaflet.drug_interactions.trim()
+  );
+}
+
 export function needsLeafletEnrichment(
   record: Pick<
     Drug | HybridDrugRecord,
     'indications' | 'dosage_administration' | 'side_effects' | 'contraindications' | 'warnings'
-  >
+  >,
+  cached?: DrugLeafletData | null,
+  requireFullInsert = false
 ): boolean {
-  const hasIndications = Boolean(record.indications && record.indications.trim());
-  const hasDosage = Boolean(record.dosage_administration && record.dosage_administration.trim());
-  const hasSideEffects = Boolean(record.side_effects && record.side_effects.trim());
+  if (requireFullInsert) {
+    return !isCompletePackageInsert(cached);
+  }
+  const hasIndications = Boolean(record.indications?.trim() || cached?.indications?.trim());
+  const hasDosage = Boolean(record.dosage_administration?.trim() || cached?.dosage_administration?.trim());
+  const hasSideEffects = Boolean(record.side_effects?.trim() || cached?.side_effects?.trim());
   const hasContraOrWarn = Boolean(
-    (record.contraindications && record.contraindications.trim()) ||
-      (record.warnings && record.warnings.trim())
+    record.contraindications?.trim() ||
+      record.warnings?.trim() ||
+      cached?.contraindications?.trim() ||
+      cached?.warnings?.trim()
   );
   return !(hasIndications && hasDosage && hasSideEffects && hasContraOrWarn);
 }
 
 export async function fetchAndCacheDrugLeaflet(
-  record: Drug | HybridDrugRecord
+  record: Pick<
+    Drug | HybridDrugRecord,
+    | 'id'
+    | 'trade_name_ar'
+    | 'trade_name_en'
+    | 'active_ingredient'
+    | 'strength'
+    | 'dosage_form'
+    | 'manufacturer'
+    | 'therapeutic_class'
+  >,
+  options: { requireFullInsert?: boolean } = {}
 ): Promise<DrugLeafletData> {
+  const { requireFullInsert = true } = options;
   const existing = getCachedLeaflet(record);
-  if (
-    existing &&
-    existing.indications &&
-    existing.dosage_administration &&
-    existing.side_effects &&
-    (existing.contraindications || existing.warnings)
-  ) {
-    return existing;
+  if (requireFullInsert ? isCompletePackageInsert(existing) : Boolean(existing && existing.indications && existing.dosage_administration && existing.side_effects && (existing.contraindications || existing.warnings))) {
+    return existing!;
   }
 
-  const key = buildLeafletCacheKey(record);
+  const key = `${buildLeafletCacheKey(record)}|full:${requireFullInsert ? '1' : '0'}`;
   const activePromise = inFlightRequests.get(key);
   if (activePromise) return activePromise;
 
@@ -148,6 +180,7 @@ export async function fetchAndCacheDrugLeaflet(
       dosage_form: record.dosage_form,
       manufacturer: record.manufacturer,
       therapeutic_class: record.therapeutic_class,
+      fullInsert: requireFullInsert,
     };
 
     if (isClientGeminiConfigured()) {

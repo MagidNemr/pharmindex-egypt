@@ -5,10 +5,13 @@ import {
   Ban,
   Bell,
   BellOff,
+  BellRing,
+  BookOpen,
   BookOpenCheck,
   Bot,
   Building2,
   Calendar,
+  CheckCircle2,
   Clock,
   ExternalLink,
   FileText,
@@ -17,10 +20,12 @@ import {
   Info,
   Layers,
   Loader2,
+  MessageCircle,
   Printer,
   RefreshCw,
   Share2,
   ShieldAlert,
+  ShieldCheck,
   Sparkles,
   Stethoscope,
 } from 'lucide-react';
@@ -37,10 +42,27 @@ import {
   getCachedLeaflet,
   needsLeafletEnrichment,
 } from '../utils/leafletCache.ts';
+import { strictActiveIngredientsMatch } from '../utils/ingredientMatcher.ts';
 import { formatRemainingAr } from '../utils/pillReminder.ts';
-import { buildWhatsAppDrugShareUrl } from '../utils/shareDrug.ts';
+import { buildWhatsAppDrugShareUrl, buildWhatsAppPharmacyInquiryUrl } from '../utils/shareDrug.ts';
 import { AdSlot } from './AdSlot.tsx';
+import { DrugLeafletModal, toLeafletTarget } from './DrugLeafletModal.tsx';
 import { DrugVisual } from './DrugVisual.tsx';
+
+function getStableExternalDrugId(seed: string): number {
+  let hash = 0;
+  for (let i = 0; i < seed.length; i++) {
+    hash = (hash * 31 + seed.charCodeAt(i)) % 1000000;
+  }
+  return 9000000 + Math.abs(hash || 1);
+}
+
+const DOSE_REMINDER_OPTIONS: { hours: number; label: string }[] = [
+  { hours: 6, label: 'كل 6 ساعات' },
+  { hours: 8, label: 'كل 8 ساعات' },
+  { hours: 12, label: 'كل 12 ساعة' },
+  { hours: 24, label: 'مرة يومياً' },
+];
 
 interface DrugDetailViewProps {
   drug: DrugWithAlternatives | null;
@@ -50,6 +72,7 @@ interface DrugDetailViewProps {
   isFavorite: boolean;
   onToggleFavorite: (id: number) => void;
   reminder?: PillReminder;
+  reminders?: Record<number, PillReminder>;
   onSetReminder: (drug: Drug, intervalHours: number) => void;
   onCancelReminder: (drugId: number) => void;
   onBack: () => void;
@@ -67,6 +90,7 @@ export const DrugDetailView: React.FC<DrugDetailViewProps> = ({
   isFavorite,
   onToggleFavorite,
   reminder,
+  reminders,
   onSetReminder,
   onCancelReminder,
   onBack,
@@ -81,6 +105,15 @@ export const DrugDetailView: React.FC<DrugDetailViewProps> = ({
   const [leafletLoading, setLeafletLoading] = useState(false);
   const [leafletError, setLeafletError] = useState<string | null>(null);
   const [leafletFromCache, setLeafletFromCache] = useState(false);
+  const [leafletModalOpen, setLeafletModalOpen] = useState(false);
+  const [leafletModalAutoPrint, setLeafletModalAutoPrint] = useState(false);
+  const [reminderPopoverOpen, setReminderPopoverOpen] = useState(false);
+  const [reminderSavedNotice, setReminderSavedNotice] = useState<string | null>(null);
+
+  const openLeafletModal = (autoPrint: boolean) => {
+    setLeafletModalAutoPrint(autoPrint);
+    setLeafletModalOpen(true);
+  };
 
   const recordIdentityKey = activeRecord
     ? `${typeof activeRecord.id === 'number' ? activeRecord.id : activeRecord.id}:${activeRecord.trade_name_en}:${activeRecord.active_ingredient}`
@@ -227,6 +260,54 @@ export const DrugDetailView: React.FC<DrugDetailViewProps> = ({
     );
   }
 
+  const reminderTargetDrug: Drug = drug
+    ? drug
+    : {
+        id: getStableExternalDrugId(`${activeRecord.trade_name_en}:${activeRecord.trade_name_ar}`),
+        slug: `external-${getStableExternalDrugId(activeRecord.trade_name_en || activeRecord.trade_name_ar)}`,
+        trade_name_ar: activeRecord.trade_name_ar,
+        trade_name_en: activeRecord.trade_name_en,
+        scientific_name: resolved.scientificName,
+        active_ingredient: resolved.activeIngredient,
+        strength: resolved.strength,
+        dosage_form: activeRecord.dosage_form || '',
+        manufacturer: resolved.manufacturer,
+        price_egp: null,
+        price_updated_at: '',
+        price_source: '',
+        pack_size: activeRecord.pack_size || '',
+        barcode: activeRecord.barcode || '',
+        image_url: activeRecord.image_url || '',
+        therapeutic_class: activeRecord.therapeutic_class || '',
+        indications: resolved.indications,
+        dosage_administration: resolved.dosageAdministration,
+        warnings: resolved.warnings,
+        contraindications: resolved.contraindications,
+        side_effects: resolved.sideEffects,
+        drug_interactions: resolved.drugInteractions,
+        leaflet_pdf_url: activeRecord.leaflet_pdf_url || '',
+        is_verified: 0,
+        alternatives: [],
+        created_at: '',
+        updated_at: '',
+      };
+
+  const activeReminder = (reminders && reminders[reminderTargetDrug.id]) || reminder;
+
+  const handleActivateReminder = (hours: number, label: string) => {
+    if (drug && !isFavorite) {
+      onToggleFavorite(drug.id);
+    }
+    onSetReminder(reminderTargetDrug, hours);
+    setReminderSavedNotice(`تم ضبط منبه الجرعة بنجاح (${label}) وسيظهر إشعار وتنبيه صوتي في الموعد.`);
+    setReminderPopoverOpen(false);
+  };
+
+  const whatsappPharmacyUrl = buildWhatsAppPharmacyInquiryUrl(
+    activeRecord.trade_name_ar || activeRecord.trade_name_en,
+    resolved.strength
+  );
+
   const combinedContraAndWarnings = [
     resolved.contraindications ? `موانع الاستخدام:\n${resolved.contraindications}` : '',
     resolved.warnings && resolved.warnings !== resolved.contraindications
@@ -299,13 +380,10 @@ export const DrugDetailView: React.FC<DrugDetailViewProps> = ({
                 </p>
               </div>
               <div className="shrink-0 text-left">
-                {alt.price_egp !== null ? (
-                  <span className="font-mono-num text-sm font-bold text-teal-700 dark:text-teal-400">
-                    {alt.price_egp.toFixed(2)} ج.م
-                  </span>
-                ) : (
-                  <span className="text-xs text-slate-400">غير مسجل</span>
-                )}
+                <span className="inline-flex items-center gap-1 rounded-lg border border-teal-200 bg-teal-50/80 px-2.5 py-1 text-[11px] font-semibold text-teal-800 dark:border-teal-800 dark:bg-teal-950/50 dark:text-teal-300">
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                  <span>راجع السعر الرسمي على العبوة أو في الصيدلية</span>
+                </span>
               </div>
             </button>
           ))}
@@ -344,7 +422,7 @@ export const DrugDetailView: React.FC<DrugDetailViewProps> = ({
           <a
             href={buildWhatsAppDrugShareUrl(
               activeRecord,
-              drug ? drug.alternatives : externalDrug?.alternatives_suggestions
+              drug ? drug.exactAlternatives.map((alt) => alt.trade_name_ar) : []
             )}
             target="_blank"
             rel="noopener noreferrer"
@@ -353,14 +431,6 @@ export const DrugDetailView: React.FC<DrugDetailViewProps> = ({
             <Share2 className="h-4 w-4" />
             <span>مشاركة عبر واتساب</span>
           </a>
-          <button
-            type="button"
-            onClick={() => window.print()}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
-          >
-            <Printer className="h-4 w-4" />
-            <span>طباعة / حفظ PDF</span>
-          </button>
           <button
             type="button"
             onClick={() =>
@@ -372,7 +442,7 @@ export const DrugDetailView: React.FC<DrugDetailViewProps> = ({
                 strength: resolved.strength,
               })
             }
-            className="inline-flex items-center gap-1.5 rounded-lg bg-teal-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-teal-800"
+            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-white dark:text-slate-900"
           >
             <Bot className="h-4 w-4" />
             <span>اسأل المستشار الدوائي</span>
@@ -388,62 +458,60 @@ export const DrugDetailView: React.FC<DrugDetailViewProps> = ({
       )}
 
       {/* Pill Reminder Control Strip */}
-      {drug && (
-        <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-teal-200 bg-teal-50/70 p-4 text-xs dark:border-teal-900 dark:bg-teal-950/30">
-          <div className="flex items-center gap-2 text-teal-900 dark:text-teal-200">
-            <Bell className="h-4 w-4 text-teal-700 dark:text-teal-400" />
-            <div>
-              <p className="font-bold">منبّه مواعيد الجرعات لهذا الدواء</p>
-              {reminder?.enabled ? (
-                <p className="mt-0.5 flex items-center gap-1 text-[11px] text-teal-700 dark:text-teal-300">
-                  <Clock className="h-3.5 w-3.5" />
-                  <span>
-                    مفعّل كل {reminder.intervalHours} ساعة · الجرعة القادمة:{' '}
-                    <strong>{formatRemainingAr(reminder.nextDoseAt)}</strong>
-                  </span>
-                </p>
-              ) : (
-                <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">
-                  اختر الفاصل الزمني لتلقي إشعار وتنبيه صوتي بموعد الجرعة:
-                </p>
-              )}
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-1.5">
-            {[8, 12, 24].map((hrs) => (
-              <button
-                key={hrs}
-                type="button"
-                onClick={() => {
-                  if (!isFavorite) onToggleFavorite(drug.id);
-                  onSetReminder(drug, hrs);
-                }}
-                className={`rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${
-                  reminder?.enabled && reminder.intervalHours === hrs
-                    ? 'bg-teal-700 text-white'
-                    : 'border border-teal-200 bg-white text-teal-800 hover:bg-teal-100 dark:border-teal-800 dark:bg-slate-900 dark:text-teal-300'
-                }`}
-              >
-                كل {hrs} ساعة
-              </button>
-            ))}
-            {reminder?.enabled && (
-              <button
-                type="button"
-                onClick={() => onCancelReminder(drug.id)}
-                className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50 dark:border-red-900 dark:bg-slate-900 dark:text-red-400"
-              >
-                <BellOff className="h-3.5 w-3.5" />
-                <span>إيقاف التذكير</span>
-              </button>
+      <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-teal-200 bg-teal-50/70 p-4 text-xs dark:border-teal-900 dark:bg-teal-950/30">
+        <div className="flex items-center gap-2 text-teal-900 dark:text-teal-200">
+          <Bell className="h-4 w-4 text-teal-700 dark:text-teal-400" />
+          <div>
+            <p className="font-bold">منبّه مواعيد الجرعات لهذا الدواء</p>
+            {activeReminder?.enabled ? (
+              <p className="mt-0.5 flex items-center gap-1 text-[11px] text-teal-700 dark:text-teal-300">
+                <Clock className="h-3.5 w-3.5" />
+                <span>
+                  مفعّل {activeReminder.intervalHours === 24 ? 'مرة يومياً' : `كل ${activeReminder.intervalHours} ساعات`} · الجرعة القادمة:{' '}
+                  <strong>{formatRemainingAr(activeReminder.nextDoseAt)}</strong>
+                </span>
+              </p>
+            ) : (
+              <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">
+                اختر الفاصل الزمني لتلقي إشعار وتنبيه صوتي بموعد الجرعة:
+              </p>
             )}
           </div>
         </div>
-      )}
 
-      {/* Primary Overview Card — Trade Name, Scientific Name, Strength, Manufacturer & EGP Price */}
-      <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xs dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {DOSE_REMINDER_OPTIONS.map((opt) => (
+            <button
+              key={opt.hours}
+              type="button"
+              onClick={() => handleActivateReminder(opt.hours, opt.label)}
+              className={`rounded-lg px-3 py-1.5 text-xs font-bold transition-colors ${
+                activeReminder?.enabled && activeReminder.intervalHours === opt.hours
+                  ? 'bg-teal-700 text-white'
+                  : 'border border-teal-200 bg-white text-teal-800 hover:bg-teal-100 dark:border-teal-800 dark:bg-slate-900 dark:text-teal-300'
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+          {activeReminder?.enabled && (
+            <button
+              type="button"
+              onClick={() => {
+                onCancelReminder(reminderTargetDrug.id);
+                setReminderSavedNotice(null);
+              }}
+              className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-3 py-1.5 text-xs font-semibold text-red-700 hover:bg-red-50 dark:border-red-900 dark:bg-slate-900 dark:text-red-400"
+            >
+              <BellOff className="h-3.5 w-3.5" />
+              <span>إيقاف التذكير</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* Primary Overview Card — Trade Name, Prominent Leaflet/PDF Actions, Official Price Notice, Scientific Name, Strength & Manufacturer */}
+      <section className="overflow-hidden rounded-3xl border border-slate-200/85 bg-white shadow-[0_4px_24px_-8px_rgba(15,23,42,0.08)] dark:border-slate-800 dark:bg-slate-900">
         <div className="grid grid-cols-1 items-stretch lg:grid-cols-12">
           <div className="min-h-[240px] border-b border-slate-100 lg:col-span-4 lg:border-b-0 lg:border-l dark:border-slate-800">
             <DrugVisual
@@ -452,7 +520,7 @@ export const DrugDetailView: React.FC<DrugDetailViewProps> = ({
               alt={`${activeRecord.trade_name_ar} (${activeRecord.trade_name_en})`}
               size="detail"
               enableZoom={true}
-              drugPriceEgp={activeRecord.price_egp}
+              drugPriceEgp={null}
             />
           </div>
 
@@ -462,7 +530,7 @@ export const DrugDetailView: React.FC<DrugDetailViewProps> = ({
                 {externalDrug ? externalDrug.sourceLabel : activeRecord.therapeutic_class || 'مستحضر دوائي مسجل'}
               </p>
 
-              {/* Top Prominence Header: Trade Name + Price in EGP */}
+              {/* Top Prominence Header: Trade Name + Official Pharmacy Price Badge */}
               <div className="mt-2 flex flex-wrap items-start justify-between gap-4">
                 <div>
                   <span className="text-[11px] font-semibold text-slate-400 dark:text-slate-500">الاسم التجاري</span>
@@ -474,30 +542,118 @@ export const DrugDetailView: React.FC<DrugDetailViewProps> = ({
                   </p>
                 </div>
 
-                <div className="rounded-2xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-right dark:border-emerald-900/60 dark:bg-emerald-950/30">
-                  <span className="text-[11px] font-semibold text-emerald-800 dark:text-emerald-300">
-                    السعر الرسمي بالجنيه المصري
-                  </span>
-                  {activeRecord.price_egp !== null ? (
-                    <div className="mt-0.5 flex items-baseline gap-1.5">
-                      <span className="font-mono-num text-3xl font-extrabold text-emerald-700 dark:text-emerald-400">
-                        {activeRecord.price_egp.toFixed(2)}
-                      </span>
-                      <span className="text-sm font-bold text-emerald-800 dark:text-emerald-300">ج.م</span>
-                    </div>
-                  ) : (
-                    <p className="mt-0.5 text-sm font-bold text-amber-700 dark:text-amber-400">
-                      غير مسجل — طابقه مع العبوة
-                    </p>
-                  )}
+                <div className="rounded-2xl border border-teal-200/80 bg-gradient-to-l from-teal-50 via-emerald-50/70 to-white px-4 py-3 text-right shadow-xs dark:border-teal-900/70 dark:from-teal-950/50 dark:via-emerald-950/30 dark:to-slate-900">
+                  <div className="flex items-center gap-1.5 text-xs font-extrabold text-teal-800 dark:text-teal-300">
+                    <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                    <span>راجع السعر الرسمي على العبوة أو في الصيدلية</span>
+                  </div>
                   <p className="mt-1 flex items-center gap-1 text-[11px] text-slate-500 dark:text-slate-400">
                     <Calendar className="h-3 w-3" />
-                    <span>
-                      تاريخ التحديث:{' '}
-                      <span className="font-mono-num">{activeRecord.price_updated_at || 'غير محدد'}</span>
-                    </span>
+                    <span>تخضع التسعيرة للتحديثات الرسمية من هيئة الدواء المصرية</span>
                   </p>
                 </div>
+              </div>
+
+              {/* Prominent Top-of-Card Primary Action Row directly under the drug name */}
+              <div className="no-print mt-5 space-y-3">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => openLeafletModal(false)}
+                    className="inline-flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-2xl bg-gradient-to-l from-[#064e3b] via-teal-700 to-emerald-600 px-5 py-3 text-sm font-extrabold text-white shadow-[0_10px_24px_-6px_rgba(13,148,136,0.48)] transition-all duration-200 hover:-translate-y-0.5 hover:from-[#022c22] hover:to-emerald-700 hover:shadow-[0_14px_28px_-6px_rgba(13,148,136,0.55)] active:scale-[0.98] whitespace-nowrap"
+                  >
+                    <BookOpen className="h-5 w-5 shrink-0" />
+                    <span>قراءة النشرة الداخلية الكاملة</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => openLeafletModal(true)}
+                    className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-2xl border border-teal-200 bg-teal-50/90 px-4 py-3 text-xs font-bold text-teal-900 shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:border-teal-400 hover:bg-teal-100 active:scale-[0.98] dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-200 dark:hover:bg-teal-950 whitespace-nowrap shrink-0 sm:text-sm"
+                  >
+                    <Printer className="h-4 w-4 shrink-0" />
+                    <span>طباعة / حفظ النشرة PDF</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setReminderPopoverOpen((open) => !open)}
+                    className={`inline-flex min-h-[46px] items-center justify-center gap-2 rounded-2xl border px-4 py-3 text-xs font-extrabold shadow-xs transition-all duration-200 hover:-translate-y-0.5 active:scale-[0.98] whitespace-nowrap shrink-0 sm:text-sm ${
+                      activeReminder?.enabled
+                        ? 'border-sky-500 bg-sky-600 text-white hover:bg-sky-700'
+                        : 'border-sky-200 bg-sky-50 text-sky-900 hover:border-sky-400 hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-200'
+                    }`}
+                  >
+                    <BellRing className="h-4 w-4 shrink-0" />
+                    <span>
+                      {activeReminder?.enabled
+                        ? `منبه الجرعة (${activeReminder.intervalHours === 24 ? 'يومياً' : `كل ${activeReminder.intervalHours} س`})`
+                        : 'ضبط منبه الجرعة'}
+                    </span>
+                  </button>
+
+                  <a
+                    href={whatsappPharmacyUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-2xl bg-[#16a34a] px-4 py-3 text-xs font-extrabold text-white shadow-[0_8px_20px_-6px_rgba(22,163,74,0.5)] transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#15803d] active:scale-[0.98] whitespace-nowrap shrink-0 sm:text-sm"
+                  >
+                    <MessageCircle className="h-4 w-4 shrink-0" />
+                    <span>اسأل صيدلية على واتساب</span>
+                  </a>
+                </div>
+
+                {/* Inline Dose Reminder Interval Picker */}
+                {reminderPopoverOpen && (
+                  <div className="rounded-2xl border border-sky-200 bg-sky-50/90 p-4 shadow-sm dark:border-sky-800 dark:bg-sky-950/40">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <p className="text-xs font-extrabold text-sky-950 dark:text-sky-200">
+                        اختر مواعيد التذكير الصوتي والإشعار لـ «{activeRecord.trade_name_ar}»:
+                      </p>
+                      {activeReminder?.enabled && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onCancelReminder(reminderTargetDrug.id);
+                            setReminderSavedNotice(null);
+                            setReminderPopoverOpen(false);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-red-200 bg-white px-2.5 py-1 text-[11px] font-bold text-red-700 hover:bg-red-50 dark:border-red-900 dark:bg-slate-900 dark:text-red-400"
+                        >
+                          <BellOff className="h-3.5 w-3.5" />
+                          <span>إيقاف المنبه</span>
+                        </button>
+                      )}
+                    </div>
+                    <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                      {DOSE_REMINDER_OPTIONS.map((opt) => {
+                        const isSelected = activeReminder?.enabled && activeReminder.intervalHours === opt.hours;
+                        return (
+                          <button
+                            key={opt.hours}
+                            type="button"
+                            onClick={() => handleActivateReminder(opt.hours, opt.label)}
+                            className={`flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold transition-colors ${
+                              isSelected
+                                ? 'border-sky-700 bg-sky-700 text-white'
+                                : 'border-sky-200 bg-white text-sky-900 hover:bg-sky-100 dark:border-sky-800 dark:bg-slate-900 dark:text-sky-200'
+                            }`}
+                          >
+                            <Clock className="h-3.5 w-3.5 shrink-0" />
+                            <span>{opt.label}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {reminderSavedNotice && (
+                  <div className="flex items-center gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs font-bold text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200">
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+                    <span>{reminderSavedNotice}</span>
+                  </div>
+                )}
               </div>
 
               {/* Key Identification Highlights: Scientific Name / Active Ingredient, Strength, Manufacturer */}
@@ -565,7 +721,7 @@ export const DrugDetailView: React.FC<DrugDetailViewProps> = ({
             </div>
 
             <div className="mt-6 flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-4 text-xs text-slate-500 dark:border-slate-800 dark:text-slate-400">
-              <span>{activeRecord.price_source || 'السعر استرشادي ويخضع لتحديثات هيئة الدواء المصرية'}</span>
+              <span>راجع السعر الرسمي على العبوة أو في الصيدلية (يخضع لتحديثات هيئة الدواء المصرية)</span>
               {activeRecord.leaflet_pdf_url ? (
                 <a
                   href={activeRecord.leaflet_pdf_url}
@@ -574,12 +730,12 @@ export const DrugDetailView: React.FC<DrugDetailViewProps> = ({
                   className="no-print inline-flex items-center gap-1.5 rounded-lg border border-teal-700/30 bg-teal-50 px-3 py-1.5 font-semibold text-teal-800 hover:bg-teal-100 dark:border-teal-500/30 dark:bg-teal-950/60 dark:text-teal-300"
                 >
                   <FileText className="h-4 w-4" />
-                  <span>فتح النشرة الداخلية PDF</span>
+                  <span>فتح ملف النشرة الأصلي</span>
                   <ExternalLink className="h-3.5 w-3.5" />
                 </a>
               ) : (
                 <span className="text-slate-400 dark:text-slate-500">
-                  استخدم «طباعة / حفظ PDF» أعلاه لحفظ النشرة الكاملة
+                  يمكنك طباعة أو حفظ النشرة الكاملة بصيغة PDF من الأزرار أعلى البطاقة
                 </span>
               )}
             </div>
@@ -687,55 +843,44 @@ export const DrugDetailView: React.FC<DrugDetailViewProps> = ({
         )}
       </section>
 
-      {/* Clickable Alternatives List (from JSON alternatives / AI / Global API) */}
-      {(() => {
-        const directAlts = (drug && Array.isArray(drug.alternatives) ? drug.alternatives : []) || [];
-        const suggestedAlts = externalDrug?.alternatives_suggestions || [];
-        const allClickableAlts = Array.from(new Set([...directAlts, ...suggestedAlts].filter(Boolean)));
-        if (allClickableAlts.length === 0) return null;
+      {/* Local DB Equivalents (Strict Active Ingredient Match Only) */}
+      {drug && (() => {
+        const strictExactAlts = (drug.exactAlternatives || []).filter((alt) =>
+          strictActiveIngredientsMatch(alt.active_ingredient, drug.active_ingredient)
+        );
         return (
-          <section className="rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
-            <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
-              البدائل المتاحة (اضغط للبحث عن البديل مباشرة)
+          <section className="space-y-4">
+            <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
+              المثائل المتاحة في قاعدة البيانات (بنفس المادة الفعالة والتركيز)
             </h2>
-            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              اضغط على اسم أي بديل للبحث عنه فوراً في القاعدة المحلية أو القواعد العالمية ومقارنة السعر:
-            </p>
-            <div className="mt-3 flex flex-wrap gap-2">
-              {allClickableAlts.map((altName) => (
-                <button
-                  key={altName}
-                  type="button"
-                  onClick={() => onSearchTerm(altName)}
-                  dir="ltr"
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-teal-200 bg-teal-50/70 px-3.5 py-2 text-xs font-semibold text-teal-800 transition-colors hover:border-teal-600 hover:bg-teal-100 dark:border-teal-800 dark:bg-teal-950/50 dark:text-teal-300 dark:hover:bg-teal-950"
-                >
-                  <span>{altName}</span>
-                </button>
-              ))}
-            </div>
+            {strictExactAlts.length > 0 ? (
+              <div className="grid grid-cols-1 gap-6">
+                {renderAlternativeList('مثائل مطابقة تحتوي على نفس المادة الفعالة', strictExactAlts)}
+              </div>
+            ) : (
+              <div className="rounded-xl border border-slate-200 bg-white p-5 text-xs text-slate-600 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300">
+                لا توجد مثائل أخرى مسجلة بنفس المادة الفعالة ({drug.active_ingredient}) في قاعدة البيانات المحلية حالياً.
+              </div>
+            )}
           </section>
         );
       })()}
-
-      {/* Local Alternatives */}
-      {drug && (drug.exactAlternatives.length > 0 || drug.therapeuticAlternatives.length > 0) && (
-        <section className="space-y-5">
-          <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
-            بدائل مسجلة بنفس المادة الفعالة أو التصنيف في القاعدة
-          </h2>
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-            {renderAlternativeList('مثائل تحتوي على نفس المادة الفعالة', drug.exactAlternatives)}
-            {renderAlternativeList('بدائل علاجية من نفس الفئة الدوائية', drug.therapeuticAlternatives)}
-          </div>
-        </section>
-      )}
 
       <AdSlot
         enabled={monetization.ads_enabled}
         clientId={monetization.adsense_client_id}
         slotId={monetization.adsense_slot_detail}
         label="إعلان صفحة تفاصيل الدواء"
+      />
+
+      <DrugLeafletModal
+        drug={toLeafletTarget(activeRecord)}
+        isOpen={leafletModalOpen}
+        autoPrint={leafletModalAutoPrint}
+        onClose={() => {
+          setLeafletModalOpen(false);
+          setLeafletModalAutoPrint(false);
+        }}
       />
     </article>
   );

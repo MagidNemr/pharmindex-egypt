@@ -12,6 +12,13 @@ import {
   lookupDrugViaAiClient,
   translateExternalDrugsClient,
 } from './clientGemini.ts';
+import {
+  findStrictExactEquivalents,
+  hasExactWordBoundaryMatch,
+  matchScanResultStrictly,
+  parseActiveIngredientComposition,
+  strictActiveIngredientsMatch,
+} from './ingredientMatcher.ts';
 
 const GITHUB_RAW_DB_URL =
   'https://raw.githubusercontent.com/MagidNemr/egypt-drugs-db/refs/heads/main/egypt_drugs.json';
@@ -264,17 +271,7 @@ export async function getStaticDrugDetail(id: number): Promise<DrugWithAlternati
   const target = all.find((d) => d.id === id);
   if (!target) return null;
 
-  const normIngredient = normalizeArabicSearchText(target.active_ingredient.split(/[+,(]/)[0] || '');
-  const altNamesNorm = new Set((target.alternatives || []).map((a) => normalizeArabicSearchText(a)));
-
-  const exactAlternatives = all.filter((other) => {
-    if (other.id === target.id) return false;
-    const otherNameNorm = normalizeArabicSearchText(other.trade_name_en);
-    if (altNamesNorm.has(otherNameNorm)) return true;
-    const otherIng = normalizeArabicSearchText(other.active_ingredient);
-    return Boolean(normIngredient.length >= 4 && otherIng.includes(normIngredient));
-  });
-
+  const exactAlternatives = findStrictExactEquivalents(target, all);
   const exactIds = new Set(exactAlternatives.map((d) => d.id));
   const normClass = normalizeArabicSearchText(target.therapeutic_class);
   const therapeuticAlternatives = normClass
@@ -288,7 +285,7 @@ export async function getStaticDrugDetail(id: number): Promise<DrugWithAlternati
 
   return {
     ...target,
-    exactAlternatives: exactAlternatives.slice(0, 10),
+    exactAlternatives: exactAlternatives.slice(0, 12),
     therapeuticAlternatives: therapeuticAlternatives.slice(0, 10),
   };
 }
@@ -398,88 +395,73 @@ export async function runStaticHybridSearch(params: {
   };
 }
 
-export function matchKeywordsInCatalog(
-  drugs: Drug[],
-  keywords: string[],
-  barcode?: string,
-  strictActiveIngredient?: string
-): Drug[] {
-  if (barcode) {
+export function matchKeywordsInCatalog(drugs: Drug[], keywords: string[], barcode?: string): Drug[] {
+  if (barcode && barcode.trim()) {
     const byBarcode = drugs.filter((d) => d.barcode && d.barcode === barcode.trim());
     if (byBarcode.length > 0) return byBarcode;
   }
 
+  const cleanKeywords = keywords.map((k) => k.trim()).filter((k) => k.length >= 2);
+  if (cleanKeywords.length === 0) return [];
+
   const matched: Drug[] = [];
   const seen = new Set<number>();
 
-  const cleanActive = normalizeArabicSearchText((strictActiveIngredient || '').split(/[+,(]/)[0] || '');
-  if (cleanActive.length >= 4) {
+  for (const kw of cleanKeywords) {
+    const kwComp = parseActiveIngredientComposition(kw);
+
     for (const d of drugs) {
-      const drugActive = normalizeArabicSearchText(d.active_ingredient);
-      const drugSci = normalizeArabicSearchText(d.scientific_name);
-     const isSingleIngredient = !d.active_ingredient.includes('+');
-const exactTokenMatch = new RegExp(`(^|\\s)${cleanActive}(\\s|$)`).test(drugActive) || new RegExp(`(^|\\s)${cleanActive}(\\s|$)`).test(drugSci);
-if (!seen.has(d.id) && isSingleIngredient && exactTokenMatch) {
+      if (seen.has(d.id)) continue;
+
+      // 1. Strict active ingredient composition match (single vs compound & exact word equality)
+      if (kwComp.parts.length > 0 && strictActiveIngredientsMatch(d.active_ingredient, kw)) {
+        seen.add(d.id);
+        matched.push(d);
+        continue;
+      }
+
+      // 2. Exact word-boundary trade name match (prevents partial substring mix-ups like Omeprazole vs Esomeprazole or single vs + compounds)
+      const isExactTrade =
+        hasExactWordBoundaryMatch(d.trade_name_en, kw) ||
+        hasExactWordBoundaryMatch(d.trade_name_ar, kw);
+
+      if (isExactTrade) {
+        seen.add(d.id);
+        matched.push(d);
+        continue;
+      }
+
+      // 3. Exact single-ingredient boundary match ONLY against single-ingredient drugs (never match + compound drugs for single-ingredient query)
+      const drugComp = parseActiveIngredientComposition(d.active_ingredient);
+      if (
+        !kwComp.isCompound &&
+        !drugComp.isCompound &&
+        kwComp.parts.length === 1 &&
+        hasExactWordBoundaryMatch(d.active_ingredient, kwComp.parts[0].name)
+      ) {
         seen.add(d.id);
         matched.push(d);
       }
     }
   }
 
-  const ignoredWords = new Set(['mg', 'gm', 'ml', 'mcg', 'tablet', 'tablets', 'capsule', 'capsules', 'syrup', 'cream', 'gel', 'drops', 'amp', 'vial', 'sachets', 'قرص', 'اقراص', 'كبسول', 'كبسولات', 'شراب', 'كريم', 'مرهم', 'نقط', 'حقن']);
-  const tradeKeywords = keywords
-    .map((k) => normalizeArabicSearchText(k))
-    .filter((k) => k.length >= 4 && !ignoredWords.has(k) && !/^\d+(\s*(mg|gm|ml))?$/.test(k));
-
-  for (const kw of tradeKeywords) {
-    for (const d of drugs) {
-      const nameEn = normalizeArabicSearchText(d.trade_name_en);
-      const nameAr = normalizeArabicSearchText(d.trade_name_ar);
-      if (!seen.has(d.id) && (nameEn.includes(kw) || nameAr.includes(kw) || (nameEn.length >= 4 && kw.includes(nameEn)))) {
-        seen.add(d.id);
-        matched.push(d);
-      }
-    }
-  }
-
-  return matched.slice(0, 8);
+  return matched.slice(0, 10);
 }
 
 export async function runStaticScanPackage(imageBase64: string, mimeType: string): Promise<ScanResponse> {
   const ocrResult = await analyzeDrugImageClient(imageBase64, mimeType);
   const all = await loadStaticEgyptianDrugs();
 
-  const keywords = [
-    ocrResult.detectedTradeName,
-    ocrResult.detectedActiveIngredient,
-    ...(ocrResult.searchKeywords || []),
-  ].filter(Boolean);
-
-  const matchedDrugs = matchKeywordsInCatalog(
-    all,
-    keywords,
-    ocrResult.detectedBarcode,
-    ocrResult.detectedActiveIngredient
-  );
-  let globalDrugs: HybridDrugRecord[] = [];
-  let aiFallbackDrug: HybridDrugRecord | null = null;
-
-  if (matchedDrugs.length === 0 && (ocrResult.detectedTradeName || ocrResult.detectedActiveIngredient)) {
-    const queryTerm = ocrResult.detectedTradeName || ocrResult.detectedActiveIngredient;
-    const rawGlobal = await searchOpenFdaDirect(queryTerm, ocrResult.detectedBarcode || undefined);
-    globalDrugs = rawGlobal.length > 0 ? await translateExternalDrugsClient(rawGlobal) : [];
-    if (globalDrugs.length === 0) {
-      aiFallbackDrug = await lookupDrugViaAiClient(queryTerm, ocrResult.detectedBarcode || undefined);
-    }
-  }
+  const matchedDrugs = matchScanResultStrictly(all, ocrResult);
 
   return {
     ocrResult,
     matchedDrugs,
-    globalDrugs,
-    aiFallbackDrug,
+    globalDrugs: [],
+    aiFallbackDrug: null,
   };
 }
+
 export async function runStaticReadPrescription(
   imageBase64: string,
   mimeType: string

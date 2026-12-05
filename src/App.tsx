@@ -439,6 +439,7 @@ export default function App() {
             isFavorite={selectedDrug ? favoriteIds.includes(selectedDrug.id) : false}
             onToggleFavorite={toggleFavorite}
             reminder={selectedDrug ? remindersById[selectedDrug.id] : undefined}
+            reminders={remindersById}
             onSetReminder={setReminderForDrug}
             onCancelReminder={cancelReminderForDrug}
             onBack={() => handleNavigate('catalog')}
@@ -504,7 +505,7 @@ export default function App() {
                   إعداد وتطوير: المهندس ماجد نمر - مدونة النمر للمعلوميات
                 </p>
                 <p className="max-w-2xl text-[11px] leading-relaxed text-slate-600 dark:text-slate-400">
-                  تطبيق مجاني متكامل للبحث عن الأدوية المصرية والعالمية، والبدائل، والأسعار الاسترشادية بالجنيه المصري، مع قارئ الروشتات بالذكاء الاصطناعي ومنبه مواعيد الجرعات.
+                  تطبيق مجاني متكامل للبحث عن الأدوية المصرية والعالمية، البدائل المتطابقة، والنشرات الطبية الكاملة، مع قارئ الروشتات بالذكاء الاصطناعي ومنبّه مواعيد الجرعات.
                 </p>
               </div>
             </div>
@@ -597,7 +598,8 @@ export default function App() {
                 {dueReminder.drugNameAr}
               </p>
               <p className="font-mono-num text-xs text-slate-500" dir="ltr">
-                {dueReminder.drugNameEn} · كل {dueReminder.intervalHours} ساعة
+                {dueReminder.drugNameEn} ·{' '}
+                {dueReminder.intervalHours === 24 ? 'مرة يومياً' : `كل ${dueReminder.intervalHours} ساعات`}
               </p>
             </div>
 
@@ -664,10 +666,10 @@ export default function App() {
               ) : legalModal === 'disclaimer' ? (
                 <>
                   <p>
-                    المعلومات الدوائية، الأسعار الاسترشادية بالجنيه المصري، بدائل الأدوية، حاسبة جرعات الأطفال، وفحص التعارضات الدوائية المعروضة في هذا التطبيق مخصصة للأغراض المرجعية والتثقيفية فقط.
+                    المعلومات الدوائية، النشرات الطبية الداخلية، بدائل الأدوية، حاسبة جرعات الأطفال، وفحص التعارضات الدوائية المعروضة في هذا التطبيق مخصصة للأغراض المرجعية والتثقيفية فقط.
                   </p>
                   <p>
-                    لا يقدم التطبيق ولا المستشار الدوائي الذكي أي تشخيص طبي أو وصفة علاجية، ولا يغني بأي حال عن استشارة الطبيب المعالج أو الصيدلي المختص أو مراجعة السعر الرسمي المطبوع على العبوة.
+                    لا يقدم التطبيق ولا المستشار الدوائي الذكي أي تشخيص طبي أو وصفة علاجية، ولا يغني بأي حال عن استشارة الطبيب المعالج أو الصيدلي المختص أو مراجعة السعر الرسمي على العبوة أو في الصيدلية.
                   </p>
                 </>
               ) : (
@@ -803,7 +805,7 @@ export default function App() {
                 </span>
                 <div>
                   <p className="font-display text-xs font-extrabold text-slate-900 dark:text-white">قارئ الروشتات AI</p>
-                  <p className="text-[10px] text-teal-700 dark:text-teal-300">تحليل الخطوط والأسعار</p>
+                  <p className="text-[10px] text-teal-700 dark:text-teal-300">تحليل الخطوط والنشرات</p>
                 </div>
               </button>
 

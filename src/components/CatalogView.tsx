@@ -6,6 +6,7 @@ import {
   Bell,
   BellOff,
   BellRing,
+  BookOpen,
   Building2,
   Camera,
   Clock,
@@ -14,6 +15,7 @@ import {
   Heart,
   MapPin,
   Pill,
+  Printer,
   RotateCcw,
   ScanBarcode,
   Search,
@@ -27,6 +29,8 @@ import type { Drug, HybridDrugRecord, MonetizationSettings, PillReminder } from 
 import { formatRemainingAr } from '../utils/pillReminder.ts';
 import { buildWhatsAppDrugShareUrl } from '../utils/shareDrug.ts';
 import { AdSlot } from './AdSlot.tsx';
+import { DrugInteractionChecker } from './DrugInteractionChecker.tsx';
+import { DrugLeafletModal, toLeafletTarget, type LeafletTargetDrug } from './DrugLeafletModal.tsx';
 import { DrugVisual, classifyDosageForm } from './DrugVisual.tsx';
 import { MobileInstallBanner } from './MobileInstallBanner.tsx';
 
@@ -127,6 +131,13 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
   const [openAltsDrugId, setOpenAltsDrugId] = useState<number | null>(null);
   const [showCheapestModal, setShowCheapestModal] = useState(false);
   const [altSearchTerm, setAltSearchTerm] = useState('');
+  const [leafletModalTarget, setLeafletModalTarget] = useState<LeafletTargetDrug | null>(null);
+  const [leafletAutoPrint, setLeafletAutoPrint] = useState(false);
+
+  const openLeafletModal = (target: LeafletTargetDrug, autoPrint = false) => {
+    setLeafletAutoPrint(autoPrint);
+    setLeafletModalTarget(target);
+  };
 
   const favoriteSet = useMemo(() => new Set(favoriteIds), [favoriteIds]);
   const displayedLocalDrugs = useMemo(
@@ -134,7 +145,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
     [drugs, showFavoritesOnly, favoriteSet]
   );
 
-  const cheapestSuggestions = useMemo(() => {
+  const alternativeSuggestions = useMemo(() => {
     const q = altSearchTerm.trim().toLowerCase();
     const list = q
       ? drugs.filter(
@@ -144,10 +155,8 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
             d.active_ingredient.toLowerCase().includes(q) ||
             (d.alternatives || []).some((a) => a.toLowerCase().includes(q))
         )
-      : drugs.filter((d) => d.price_egp !== null);
-    return [...list]
-      .sort((a, b) => (a.price_egp ?? 99999) - (b.price_egp ?? 99999))
-      .slice(0, 8);
+      : drugs;
+    return list.slice(0, 10);
   }, [drugs, altSearchTerm]);
 
   const hasActiveFilters = Boolean(
@@ -157,7 +166,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
   const totalCount = displayedLocalDrugs.length + globalDrugs.length + (aiFallbackDrug ? 1 : 0);
 
   const shareOrigin = typeof window !== 'undefined' ? window.location.origin : '';
-  const appShareMessage = `اكتشف تطبيق «فهرس الدواء المصري - الدليل الصيدلاني الذكي» لمعرفة أسعار الأدوية المحدثة، البدائل، قارئ الروشتات بالذكاء الاصطناعي، ومنبه الجرعات:\n${shareOrigin}`;
+  const appShareMessage = `اكتشف تطبيق «فهرس الدواء المصري - الدليل الصيدلاني الذكي» للاطلاع على النشرات الطبية الداخلية الكاملة، البدائل، قارئ الروشتات بالذكاء الاصطناعي، ومنبه الجرعات:\n${shareOrigin}`;
   const shareWhatsAppUrl = `https://wa.me/?text=${encodeURIComponent(appShareMessage)}`;
   const shareFacebookUrl = `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(
     shareOrigin || 'https://magid-nemr.blogspot.com/'
@@ -177,39 +186,64 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
         label="إعلان أعلى الفهرس"
       />
 
-      {/* 1. Luxury Emerald-Gold-Blue Glassmorphism Hero + Floating Search Bar */}
-      <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-emerald-950 via-teal-900 to-sky-900 p-5 text-white shadow-xl sm:p-8 lg:p-10">
-        {/* Ambient Luxury Gradient Orbs */}
-        <div className="pointer-events-none absolute -top-20 -right-20 h-64 w-64 rounded-full bg-emerald-400/20 blur-3xl" />
-        <div className="pointer-events-none absolute -bottom-24 left-10 h-64 w-64 rounded-full bg-amber-400/20 blur-3xl" />
-        <div className="pointer-events-none absolute top-1/3 left-1/4 h-48 w-48 rounded-full bg-sky-400/15 blur-3xl" />
+      {/* 1. Royal Emerald & Deep Teal Glassmorphism Hero + Elevated White Search Bar */}
+      <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#022c22] via-[#065f46] to-[#0f766e] p-5 text-white shadow-[0_24px_60px_-20px_rgba(2,44,34,0.55)] sm:p-8 lg:p-10">
+        {/* Subtle Medical Geometric Pattern Background */}
+        <svg
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 h-full w-full opacity-[0.07]"
+          xmlns="http://www.w3.org/2000/svg"
+        >
+          <defs>
+            <pattern id="medical-hex-grid" width="56" height="56" patternUnits="userSpaceOnUse">
+              <path
+                d="M28 4 L48 16 L48 40 L28 52 L8 40 L8 16 Z"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1"
+              />
+              <path
+                d="M28 21 V35 M21 28 H35"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.2"
+                strokeLinecap="round"
+              />
+            </pattern>
+          </defs>
+          <rect width="100%" height="100%" fill="url(#medical-hex-grid)" />
+        </svg>
 
-        {/* Glassmorphism Container */}
-        <div className="relative rounded-2xl border border-white/15 bg-white/10 p-5 backdrop-blur-md sm:p-7">
+        {/* Soft Ambient Radial Lighting */}
+        <div className="pointer-events-none absolute -top-24 -right-20 h-72 w-72 rounded-full bg-emerald-400/20 blur-3xl" />
+        <div className="pointer-events-none absolute -bottom-28 left-8 h-72 w-72 rounded-full bg-teal-300/15 blur-3xl" />
+
+        {/* Glassmorphism Inner Surface */}
+        <div className="relative rounded-2xl border border-white/15 bg-white/[0.07] p-5 backdrop-blur-md shadow-inner sm:p-7">
           <div className="flex flex-col items-start justify-between gap-4 lg:flex-row lg:items-center">
             <div className="max-w-3xl">
-              <p className="text-xs font-bold tracking-wide text-amber-300">
+              <p className="text-xs font-bold tracking-wide text-emerald-200">
                 فهرس الدواء المصري · الدليل الصيدلاني الذكي
               </p>
               <h1 className="font-display mt-2 text-2xl font-extrabold leading-snug text-white sm:text-3xl lg:text-4xl [text-wrap:balance]">
-                اعرف سعر الدواء، البدائل، وتعارضاته في ثوانٍ
+                دليلك الطبي الذكي للأدوية، البدائل، والنشرة الكاملة
               </h1>
-              <p className="mt-2 max-w-2xl text-xs leading-relaxed text-teal-100 sm:text-sm">
-                محرك بحث ذكي يصحح الأخطاء الإملائية ويوحّد الحروف العربية، مدعوم بـ OpenFDA وقارئ الروشتات ومنبه مواعيد الجرعات.
+              <p className="mt-2.5 max-w-2xl text-xs leading-relaxed text-emerald-50/90 sm:text-sm">
+                محرك بحث ذكي يصحح الأخطاء الإملائية ويوحّد الحروف العربية، مدعوم بـ OpenFDA وقارئ الروشتات ومنبّه مواعيد الجرعات.
               </p>
             </div>
 
-            <div className="hidden lg:flex items-center gap-3 rounded-2xl border border-amber-300/25 bg-white/10 px-4 py-3 backdrop-blur-sm">
-              <img src="/pwa-192x192.png" alt="شعار فهرس الدواء" className="h-12 w-12 rounded-xl shadow-md" />
+            <div className="hidden lg:flex items-center gap-3 rounded-2xl border border-white/20 bg-white/10 px-4 py-3 backdrop-blur-sm">
+              <img src="/pwa-192x192.png" alt="شعار فهرس الدواء" className="h-12 w-12 rounded-xl shadow-md ring-1 ring-white/30" />
               <div className="text-right">
                 <p className="font-display text-sm font-extrabold text-white">أدوية مصر والعالم</p>
-                <p className="text-[11px] text-amber-200">تحديث مستمر بالأسعار المصرية</p>
+                <p className="text-[11px] text-emerald-200">نشرات طبية شاملة ومثائل دقيقة</p>
               </div>
             </div>
           </div>
 
-          {/* Elevated Floating Search Bar */}
-          <div className="mt-6 flex flex-col gap-3 rounded-2xl bg-white p-2 shadow-2xl shadow-emerald-950/40 ring-1 ring-white/50 sm:flex-row sm:items-center dark:bg-slate-900 dark:ring-slate-700">
+          {/* Crisp Pure-White Elevated Floating Search Bar */}
+          <div className="mt-6 flex flex-col gap-2.5 rounded-2xl bg-white p-2 shadow-[0_20px_50px_-15px_rgba(2,44,34,0.55)] ring-1 ring-white/90 sm:flex-row sm:items-center dark:bg-slate-900 dark:ring-slate-700">
             <div className="relative flex-1">
               <Search className="pointer-events-none absolute right-3.5 top-1/2 h-5 w-5 -translate-y-1/2 text-teal-700 dark:text-teal-400" />
               <input
@@ -226,18 +260,18 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
             <button
               type="button"
               onClick={onOpenScanner}
-              className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-emerald-700 via-teal-700 to-sky-700 px-5 text-xs font-bold text-white shadow-md transition-transform hover:scale-[1.01] active:scale-[0.98] whitespace-nowrap shrink-0 sm:text-sm"
+              className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-emerald-500 via-emerald-600 to-teal-600 px-5 text-xs font-extrabold text-white shadow-[0_8px_24px_-4px_rgba(16,185,129,0.55)] transition-all duration-200 hover:-translate-y-0.5 hover:from-emerald-400 hover:to-teal-500 hover:shadow-[0_12px_28px_-4px_rgba(16,185,129,0.65)] active:scale-[0.98] whitespace-nowrap shrink-0 sm:text-sm"
             >
-              <Camera className="h-4 w-4 text-amber-300" />
-              <ScanBarcode className="h-4 w-4" />
-              <span>كاميرا وباركود</span>
+              <Camera className="h-4 w-4 shrink-0" />
+              <ScanBarcode className="h-4 w-4 shrink-0" />
+              <span>مسح عبوة أو روشتة</span>
             </button>
           </div>
 
           {/* Share & Trust Row */}
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-[11px] text-teal-100/90">
+          <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-[11px] text-emerald-100/90">
             <div className="flex items-center gap-1.5">
-              <ShieldCheck className="h-4 w-4 shrink-0 text-amber-300" />
+              <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-300" />
               <span>بيانات مرجعية مجانية · يتطلب صرف العلاج مراجعة الصيدلي أو الطبيب</span>
             </div>
             <div className="flex items-center gap-2">
@@ -265,43 +299,43 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
         </div>
       </section>
 
-      {/* 2. Quick Action Cards Grid (2 per row mobile, 3 per row desktop) */}
+      {/* 2. Luxury Crisp-White Medical Service Cards Grid */}
       <section aria-label="الوصول السريع للخدمات الذكية">
-        <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3">
+        <div className="grid grid-cols-2 gap-3.5 sm:gap-4 lg:grid-cols-3">
           {/* Card 1: AI Prescription Reader */}
           <button
             type="button"
             onClick={onOpenPrescriptionReader}
-            className="group flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-4 text-right shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-teal-500/60 hover:shadow-md active:scale-[0.98] sm:p-5 dark:border-slate-800 dark:bg-slate-900"
+            className="group flex flex-col justify-between rounded-2xl border border-slate-200/80 bg-white p-5 text-right shadow-[0_2px_12px_-4px_rgba(15,23,42,0.06)] transition-all duration-200 hover:-translate-y-1 hover:border-teal-400/70 hover:shadow-[0_14px_30px_-10px_rgba(13,148,136,0.18)] active:scale-[0.98] sm:p-6 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-teal-500/60"
           >
-            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-500 to-teal-700 text-white shadow-sm">
-              <FileText className="h-5 w-5" />
+            <div className="flex h-13 w-13 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-50 via-teal-50 to-emerald-100 text-teal-700 ring-1 ring-teal-200/70 transition-transform duration-200 group-hover:scale-105 dark:from-emerald-950/80 dark:to-teal-900/60 dark:text-emerald-300 dark:ring-teal-800/60">
+              <FileText className="h-6 w-6" />
             </div>
-            <div className="mt-3.5">
-              <h2 className="font-display text-sm font-extrabold text-slate-900 group-hover:text-teal-700 sm:text-base dark:text-white dark:group-hover:text-teal-400">
+            <div className="mt-4">
+              <h2 className="font-display text-sm font-extrabold text-slate-900 transition-colors group-hover:text-teal-700 sm:text-base dark:text-white dark:group-hover:text-teal-400">
                 قارئ الروشتات بالذكاء الاصطناعي
               </h2>
-              <p className="mt-1 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
-                صوّر الروشتة لقراءة الأدوية وأسعارها وبدائلها فوراً
+              <p className="mt-1.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                صوّر الروشتة لقراءة الأدوية والنشرات الطبية والبدائل فوراً
               </p>
             </div>
           </button>
 
-          {/* Card 2: Alternatives & Cheapest Generic */}
+          {/* Card 2: Exact Ingredient Equivalents */}
           <button
             type="button"
             onClick={() => setShowCheapestModal(true)}
-            className="group flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-4 text-right shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-amber-500/60 hover:shadow-md active:scale-[0.98] sm:p-5 dark:border-slate-800 dark:bg-slate-900"
+            className="group flex flex-col justify-between rounded-2xl border border-slate-200/80 bg-white p-5 text-right shadow-[0_2px_12px_-4px_rgba(15,23,42,0.06)] transition-all duration-200 hover:-translate-y-1 hover:border-amber-400/70 hover:shadow-[0_14px_30px_-10px_rgba(217,119,6,0.16)] active:scale-[0.98] sm:p-6 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-amber-500/60"
           >
-            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-amber-500 to-orange-600 text-white shadow-sm">
-              <ArrowLeftRight className="h-5 w-5" />
+            <div className="flex h-13 w-13 items-center justify-center rounded-2xl bg-gradient-to-br from-amber-50 via-orange-50 to-amber-100 text-amber-700 ring-1 ring-amber-200/70 transition-transform duration-200 group-hover:scale-105 dark:from-amber-950/80 dark:to-orange-900/60 dark:text-amber-300 dark:ring-amber-800/60">
+              <ArrowLeftRight className="h-6 w-6" />
             </div>
-            <div className="mt-3.5">
-              <h2 className="font-display text-sm font-extrabold text-slate-900 group-hover:text-amber-700 sm:text-base dark:text-white dark:group-hover:text-amber-400">
-                البدائل وأرخص مثيل
+            <div className="mt-4">
+              <h2 className="font-display text-sm font-extrabold text-slate-900 transition-colors group-hover:text-amber-700 sm:text-base dark:text-white dark:group-hover:text-amber-400">
+                البدائل والمثائل المتطابقة
               </h2>
-              <p className="mt-1 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
-                قارن المثائل بنفس المادة الفعالة واكتشف أقل سعر
+              <p className="mt-1.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                اكتشف الأدوية التي تحتوي على نفس المادة الفعالة بدقة
               </p>
             </div>
           </button>
@@ -315,11 +349,11 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                 resultsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
               }, 120);
             }}
-            className="group flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-4 text-right shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-sky-500/60 hover:shadow-md active:scale-[0.98] sm:p-5 dark:border-slate-800 dark:bg-slate-900"
+            className="group flex flex-col justify-between rounded-2xl border border-slate-200/80 bg-white p-5 text-right shadow-[0_2px_12px_-4px_rgba(15,23,42,0.06)] transition-all duration-200 hover:-translate-y-1 hover:border-sky-400/70 hover:shadow-[0_14px_30px_-10px_rgba(14,165,233,0.16)] active:scale-[0.98] sm:p-6 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-sky-500/60"
           >
             <div className="flex items-center justify-between">
-              <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-sky-500 to-blue-700 text-white shadow-sm">
-                <BellRing className="h-5 w-5" />
+              <div className="flex h-13 w-13 items-center justify-center rounded-2xl bg-gradient-to-br from-sky-50 via-cyan-50 to-blue-100 text-sky-700 ring-1 ring-sky-200/70 transition-transform duration-200 group-hover:scale-105 dark:from-sky-950/80 dark:to-blue-900/60 dark:text-sky-300 dark:ring-sky-800/60">
+                <BellRing className="h-6 w-6" />
               </div>
               {Object.keys(reminders).length > 0 && (
                 <span className="font-mono-num text-xs font-bold text-sky-700 dark:text-sky-400">
@@ -327,12 +361,12 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                 </span>
               )}
             </div>
-            <div className="mt-3.5">
-              <h2 className="font-display text-sm font-extrabold text-slate-900 group-hover:text-sky-700 sm:text-base dark:text-white dark:group-hover:text-sky-400">
+            <div className="mt-4">
+              <h2 className="font-display text-sm font-extrabold text-slate-900 transition-colors group-hover:text-sky-700 sm:text-base dark:text-white dark:group-hover:text-sky-400">
                 منبّه مواعيد الجرعات
               </h2>
-              <p className="mt-1 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
-                تذكير صوتي كل 8 أو 12 أو 24 ساعة لأدويتك المحفوظة
+              <p className="mt-1.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                تذكير صوتي كل 6 أو 8 أو 12 ساعة أو مرة يومياً لأدويتك
               </p>
             </div>
           </button>
@@ -341,16 +375,16 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
           <button
             type="button"
             onClick={onOpenPediatricCalculator}
-            className="group flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-4 text-right shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-rose-500/60 hover:shadow-md active:scale-[0.98] sm:p-5 dark:border-slate-800 dark:bg-slate-900"
+            className="group flex flex-col justify-between rounded-2xl border border-slate-200/80 bg-white p-5 text-right shadow-[0_2px_12px_-4px_rgba(15,23,42,0.06)] transition-all duration-200 hover:-translate-y-1 hover:border-rose-400/70 hover:shadow-[0_14px_30px_-10px_rgba(244,63,94,0.16)] active:scale-[0.98] sm:p-6 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-rose-500/60"
           >
-            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-rose-500 to-pink-700 text-white shadow-sm">
-              <Baby className="h-5 w-5" />
+            <div className="flex h-13 w-13 items-center justify-center rounded-2xl bg-gradient-to-br from-rose-50 via-pink-50 to-rose-100 text-rose-700 ring-1 ring-rose-200/70 transition-transform duration-200 group-hover:scale-105 dark:from-rose-950/80 dark:to-pink-900/60 dark:text-rose-300 dark:ring-rose-800/60">
+              <Baby className="h-6 w-6" />
             </div>
-            <div className="mt-3.5">
-              <h2 className="font-display text-sm font-extrabold text-slate-900 group-hover:text-rose-700 sm:text-base dark:text-white dark:group-hover:text-rose-400">
+            <div className="mt-4">
+              <h2 className="font-display text-sm font-extrabold text-slate-900 transition-colors group-hover:text-rose-700 sm:text-base dark:text-white dark:group-hover:text-rose-400">
                 حاسبة جرعات الأطفال
               </h2>
-              <p className="mt-1 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+              <p className="mt-1.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
                 حساب الجرعة الاسترشادية بالمليلتر حسب وزن الطفل
               </p>
             </div>
@@ -360,17 +394,17 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
           <button
             type="button"
             onClick={onOpenInteractionChecker}
-            className="group flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-4 text-right shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-red-500/60 hover:shadow-md active:scale-[0.98] sm:p-5 dark:border-slate-800 dark:bg-slate-900"
+            className="group flex flex-col justify-between rounded-2xl border border-slate-200/80 bg-white p-5 text-right shadow-[0_2px_12px_-4px_rgba(15,23,42,0.06)] transition-all duration-200 hover:-translate-y-1 hover:border-red-400/70 hover:shadow-[0_14px_30px_-10px_rgba(239,68,68,0.16)] active:scale-[0.98] sm:p-6 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-red-500/60"
           >
-            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-red-500 to-rose-700 text-white shadow-sm">
-              <ShieldAlert className="h-5 w-5" />
+            <div className="flex h-13 w-13 items-center justify-center rounded-2xl bg-gradient-to-br from-red-50 via-rose-50 to-red-100 text-red-700 ring-1 ring-red-200/70 transition-transform duration-200 group-hover:scale-105 dark:from-red-950/80 dark:to-rose-900/60 dark:text-red-300 dark:ring-red-800/60">
+              <ShieldAlert className="h-6 w-6" />
             </div>
-            <div className="mt-3.5">
-              <h2 className="font-display text-sm font-extrabold text-slate-900 group-hover:text-red-700 sm:text-base dark:text-white dark:group-hover:text-red-400">
+            <div className="mt-4">
+              <h2 className="font-display text-sm font-extrabold text-slate-900 transition-colors group-hover:text-red-700 sm:text-base dark:text-white dark:group-hover:text-red-400">
                 فحص تعارض الأدوية
               </h2>
-              <p className="mt-1 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
-                اكتشف التداخلات الدوائية ودرجة الخطورة بين دواءين
+              <p className="mt-1.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                اكتشف التداخلات الدوائية ودرجة الخطورة بين دواءين أو 3 أدوية
               </p>
             </div>
           </button>
@@ -380,22 +414,25 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
             href={nearestPharmacyUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className="group flex flex-col justify-between rounded-2xl border border-slate-200/90 bg-white p-4 text-right shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-emerald-500/60 hover:shadow-md active:scale-[0.98] sm:p-5 dark:border-slate-800 dark:bg-slate-900"
+            className="group flex flex-col justify-between rounded-2xl border border-slate-200/80 bg-white p-5 text-right shadow-[0_2px_12px_-4px_rgba(15,23,42,0.06)] transition-all duration-200 hover:-translate-y-1 hover:border-teal-400/70 hover:shadow-[0_14px_30px_-10px_rgba(20,184,166,0.18)] active:scale-[0.98] sm:p-6 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-teal-500/60"
           >
-            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-gradient-to-br from-teal-600 to-cyan-700 text-white shadow-sm">
-              <MapPin className="h-5 w-5" />
+            <div className="flex h-13 w-13 items-center justify-center rounded-2xl bg-gradient-to-br from-teal-50 via-cyan-50 to-emerald-100 text-teal-700 ring-1 ring-teal-200/70 transition-transform duration-200 group-hover:scale-105 dark:from-teal-950/80 dark:to-cyan-900/60 dark:text-teal-300 dark:ring-teal-800/60">
+              <MapPin className="h-6 w-6" />
             </div>
-            <div className="mt-3.5">
-              <h2 className="font-display text-sm font-extrabold text-slate-900 group-hover:text-teal-700 sm:text-base dark:text-white dark:group-hover:text-teal-400">
+            <div className="mt-4">
+              <h2 className="font-display text-sm font-extrabold text-slate-900 transition-colors group-hover:text-teal-700 sm:text-base dark:text-white dark:group-hover:text-teal-400">
                 أقرب صيدلية مني
               </h2>
-              <p className="mt-1 text-[11px] leading-relaxed text-slate-500 dark:text-slate-400">
+              <p className="mt-1.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
                 افتح خرائط جوجل لعرض أقرب الصيدليات المفتوحة الآن
               </p>
             </div>
           </a>
         </div>
       </section>
+
+      {/* Interactive 2-or-3 Drug Interaction Checker */}
+      <DrugInteractionChecker catalogDrugs={drugs} compact />
 
       {/* Filter Bar */}
       <section
@@ -511,31 +548,48 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
 
           <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
             {didYouMeanDrugs.map((item) => (
-              <button
+              <div
                 key={item.id}
-                type="button"
-                onClick={() => onSelectDrug(item.id)}
-                className="flex items-center justify-between gap-3 rounded-xl border border-amber-200 bg-white p-3.5 text-right transition-colors hover:border-teal-600 dark:border-amber-900/70 dark:bg-slate-900"
+                className="flex flex-col justify-between gap-2.5 rounded-xl border border-amber-200 bg-white p-3.5 text-right transition-colors hover:border-teal-600 dark:border-amber-900/70 dark:bg-slate-900"
               >
-                <div className="min-w-0">
+                <button
+                  type="button"
+                  onClick={() => onSelectDrug(item.id)}
+                  className="min-w-0 text-right focus:outline-none"
+                >
                   <p className="truncate font-display text-sm font-bold text-slate-900 dark:text-white">
                     {item.trade_name_ar}
                   </p>
                   <p className="truncate font-mono-num text-[11px] text-slate-500" dir="ltr">
                     {item.trade_name_en}
                   </p>
-                  <p className="truncate text-[11px] text-slate-500 dark:text-slate-400">{item.active_ingredient}</p>
+                  <p className="mt-0.5 truncate text-[11px] text-slate-500 dark:text-slate-400">
+                    {item.active_ingredient}
+                  </p>
+                </button>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => openLeafletModal(toLeafletTarget(item), false)}
+                    className="inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-lg bg-gradient-to-l from-teal-700 via-emerald-700 to-teal-600 px-2.5 text-[11px] font-bold text-white whitespace-nowrap"
+                  >
+                    <BookOpen className="h-3.5 w-3.5 shrink-0" />
+                    <span>قراءة النشرة الداخلية الكاملة</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openLeafletModal(toLeafletTarget(item), true)}
+                    className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-teal-300 bg-teal-50 px-2.5 text-[11px] font-bold text-teal-900 dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-200 whitespace-nowrap"
+                  >
+                    <Printer className="h-3.5 w-3.5 shrink-0" />
+                    <span>طباعة / حفظ النشرة PDF</span>
+                  </button>
                 </div>
-                <div className="shrink-0 text-left">
-                  {item.price_egp !== null ? (
-                    <span className="font-mono-num text-sm font-bold text-teal-700 dark:text-teal-400">
-                      {item.price_egp.toFixed(2)} ج.م
-                    </span>
-                  ) : (
-                    <span className="text-[11px] text-slate-400">التفاصيل</span>
-                  )}
+                <div className="inline-flex items-center gap-1 text-[10px] font-semibold text-teal-800 dark:text-teal-300">
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                  <span>راجع السعر الرسمي على العبوة أو في الصيدلية</span>
                 </div>
-              </button>
+              </div>
             ))}
           </div>
         </section>
@@ -617,7 +671,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
             <div className="space-y-4">
               {globalDrugs.length > 0 && (
                 <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
-                  نتائج القاعدة المصرية المحلية (بالجنيه المصري)
+                  نتائج القاعدة المصرية المحلية
                 </h2>
               )}
               <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
@@ -629,10 +683,10 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                   const waUrl = buildWhatsAppDrugShareUrl(drug, drug.alternatives);
 
                   return (
-                    <article
-                      key={drug.id}
-                      className="group flex flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white text-right shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:border-teal-500/70 hover:shadow-lg dark:border-slate-800 dark:bg-slate-900 dark:hover:border-teal-500/50"
-                    >
+                      <article
+                        key={drug.id}
+                        className="group flex flex-col overflow-hidden rounded-2xl border border-slate-200/85 bg-white text-right shadow-[0_2px_12px_-4px_rgba(15,23,42,0.06)] transition-all duration-200 hover:-translate-y-1 hover:border-teal-400/70 hover:shadow-[0_16px_32px_-12px_rgba(13,148,136,0.18)] dark:border-slate-800 dark:bg-slate-900 dark:hover:border-teal-500/50"
+                      >
                       {/* Media Header with Smart Dosage-Form Visual or Real Box Image + Colored Badge */}
                       <div
                         onClick={() => onSelectDrug(drug.id)}
@@ -644,7 +698,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                           alt={`${drug.trade_name_ar} - ${drug.trade_name_en}`}
                           size="card"
                           enableZoom={true}
-                          drugPriceEgp={drug.price_egp}
+                          drugPriceEgp={null}
                         />
                         {drug.dosage_form && (
                           <span
@@ -657,10 +711,11 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                         )}
                       </div>
 
+                      {/* Drug Name Header */}
                       <button
                         type="button"
                         onClick={() => onSelectDrug(drug.id)}
-                        className="p-5 pb-3 text-right focus:outline-none"
+                        className="px-5 pt-4 pb-2.5 text-right focus:outline-none"
                       >
                         {drug.therapeutic_class && (
                           <p className="text-[11px] font-semibold text-teal-700 dark:text-teal-400">
@@ -673,40 +728,45 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                         <p className="font-mono-num text-xs font-semibold text-slate-500 dark:text-slate-400" dir="ltr">
                           {drug.trade_name_en}
                         </p>
+                      </button>
 
-                        <p dir="ltr" className="mt-2 truncate text-right text-xs font-medium text-slate-700 dark:text-slate-200">
+                      {/* Prominent Action Row directly beneath the drug name before other details */}
+                      <div className="flex flex-wrap items-center gap-2 px-5 pb-3">
+                        <button
+                          type="button"
+                          onClick={() => openLeafletModal(toLeafletTarget(drug), false)}
+                          className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-l from-teal-800 via-teal-700 to-emerald-600 px-3 py-2 text-xs font-extrabold text-white shadow-[0_6px_16px_-4px_rgba(13,148,136,0.4)] transition-all hover:from-teal-900 hover:to-emerald-700 whitespace-nowrap"
+                        >
+                          <BookOpen className="h-4 w-4 shrink-0" />
+                          <span>قراءة النشرة الداخلية الكاملة</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openLeafletModal(toLeafletTarget(drug), true)}
+                          className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50/80 px-3 py-2 text-xs font-bold text-teal-900 transition-colors hover:border-teal-400 hover:bg-teal-100/80 dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-200 dark:hover:bg-teal-950 whitespace-nowrap shrink-0"
+                        >
+                          <Printer className="h-3.5 w-3.5 shrink-0" />
+                          <span>طباعة / حفظ النشرة PDF</span>
+                        </button>
+                      </div>
+
+                      {/* Active Ingredient & Official Price Medical Notice */}
+                      <div className="space-y-2.5 px-5 pb-3">
+                        <p dir="ltr" className="truncate text-right text-xs font-medium text-slate-700 dark:text-slate-200">
                           {drug.active_ingredient || drug.scientific_name}
                           {drug.strength ? ` · ${drug.strength}` : ''}
                         </p>
-                      </button>
-
-                      {/* Highlighted EGP Price Frame */}
-                      <div className="px-5 pb-3">
-                        <button
-                          type="button"
-                          onClick={() => onSelectDrug(drug.id)}
-                          className="flex w-full items-center justify-between rounded-xl border border-emerald-200 bg-gradient-to-l from-emerald-50 to-teal-50/60 px-3.5 py-2.5 text-right transition-colors hover:border-emerald-400 dark:border-emerald-900/70 dark:from-emerald-950/40 dark:to-teal-950/30"
-                        >
-                          <div>
-                            <p className="text-[10px] font-semibold text-slate-500 dark:text-slate-400">
-                              السعر الرسمي في مصر
-                            </p>
-                            {drug.price_egp !== null ? (
-                              <div className="flex items-baseline gap-1">
-                                <span className="font-mono-num text-xl font-extrabold text-emerald-700 dark:text-emerald-400">
-                                  {drug.price_egp.toFixed(2)}
-                                </span>
-                                <span className="text-xs font-bold text-emerald-800 dark:text-emerald-300">ج.م</span>
-                              </div>
-                            ) : (
-                              <span className="text-xs font-bold text-amber-700 dark:text-amber-400">قيد التحديث</span>
-                            )}
+                        <div className="flex items-center justify-between gap-2 rounded-xl border border-teal-200/80 bg-gradient-to-l from-teal-50/90 to-emerald-50/60 px-3 py-2 dark:border-teal-900/70 dark:from-teal-950/50 dark:to-emerald-950/30">
+                          <div className="flex items-center gap-1.5 text-[11px] font-bold text-teal-900 dark:text-teal-200">
+                            <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                            <span>راجع السعر الرسمي على العبوة أو في الصيدلية</span>
                           </div>
-                          <div className="text-left text-[11px] text-slate-500 dark:text-slate-400">
-                            <p>{drug.manufacturer || 'مسجل محلياً'}</p>
-                            <p className="font-mono-num">{drug.price_updated_at || 'محدث'}</p>
-                          </div>
-                        </button>
+                          {drug.manufacturer && (
+                            <span className="shrink-0 truncate max-w-[90px] text-[10px] text-slate-500 dark:text-slate-400">
+                              {drug.manufacturer}
+                            </span>
+                          )}
+                        </div>
                       </div>
 
                       {/* Expandable Alternatives Strip */}
@@ -760,8 +820,8 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                           ) : (
                             <div className="flex flex-wrap items-center justify-between gap-1.5">
                               <span className="font-semibold text-sky-900 dark:text-sky-200">منبّه الجرعة:</span>
-                              <div className="flex gap-1">
-                                {[8, 12, 24].map((hrs) => (
+                              <div className="flex flex-wrap gap-1">
+                                {[6, 8, 12, 24].map((hrs) => (
                                   <button
                                     key={hrs}
                                     type="button"
@@ -771,7 +831,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                                     }}
                                     className="rounded-md bg-white px-2 py-1 font-bold text-sky-800 shadow-xs hover:bg-sky-700 hover:text-white dark:bg-slate-900 dark:text-sky-300"
                                   >
-                                    كل {hrs} س
+                                    {hrs === 24 ? 'يومياً' : `كل ${hrs} س`}
                                   </button>
                                 ))}
                               </div>
@@ -845,21 +905,46 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
               </div>
               <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
                 {globalDrugs.map((item) => (
-                  <button
+                  <article
                     key={item.id}
-                    type="button"
-                    onClick={() => onSelectHybridDrug(item)}
                     className="group flex flex-col justify-between rounded-2xl border border-slate-200 bg-white p-5 text-right shadow-sm transition-all hover:-translate-y-0.5 hover:border-teal-600/60 dark:border-slate-800 dark:bg-slate-900"
                   >
                     <div>
-                      <p className="text-[11px] font-semibold text-teal-700 dark:text-teal-400">{item.sourceLabel}</p>
-                      <h3 className="font-display mt-1.5 text-lg font-bold text-slate-900 group-hover:text-teal-700 dark:text-white dark:group-hover:text-teal-400">
-                        {item.trade_name_ar}
-                      </h3>
-                      <p className="font-mono-num text-xs text-slate-500 dark:text-slate-400" dir="ltr">
-                        {item.trade_name_en}
-                      </p>
-                      <p className="mt-2.5 text-xs text-slate-600 dark:text-slate-300">
+                      <button
+                        type="button"
+                        onClick={() => onSelectHybridDrug(item)}
+                        className="w-full text-right focus:outline-none"
+                      >
+                        <p className="text-[11px] font-semibold text-teal-700 dark:text-teal-400">{item.sourceLabel}</p>
+                        <h3 className="font-display mt-1.5 text-lg font-bold text-slate-900 group-hover:text-teal-700 dark:text-white dark:group-hover:text-teal-400">
+                          {item.trade_name_ar}
+                        </h3>
+                        <p className="font-mono-num text-xs text-slate-500 dark:text-slate-400" dir="ltr">
+                          {item.trade_name_en}
+                        </p>
+                      </button>
+
+                      {/* Prominent Action Row directly under the drug name */}
+                      <div className="mt-3 flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => openLeafletModal(toLeafletTarget(item), false)}
+                          className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-l from-teal-700 via-emerald-700 to-teal-600 px-3 py-2 text-xs font-extrabold text-white shadow-xs transition-colors hover:from-teal-800 hover:to-emerald-700 whitespace-nowrap"
+                        >
+                          <BookOpen className="h-4 w-4 shrink-0" />
+                          <span>قراءة النشرة الداخلية الكاملة</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openLeafletModal(toLeafletTarget(item), true)}
+                          className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-teal-300 bg-teal-50 px-3 py-2 text-xs font-bold text-teal-900 transition-colors hover:bg-teal-100 dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-200 whitespace-nowrap shrink-0"
+                        >
+                          <Printer className="h-3.5 w-3.5 shrink-0" />
+                          <span>طباعة / حفظ النشرة PDF</span>
+                        </button>
+                      </div>
+
+                      <p className="mt-3 text-xs text-slate-600 dark:text-slate-300">
                         <span>{item.active_ingredient}</span>
                         <span className="mx-1.5 text-slate-300">·</span>
                         <span>{item.dosage_form}</span>
@@ -869,14 +954,21 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                       </p>
                     </div>
 
-                    <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3 text-xs dark:border-slate-800">
-                      <span className="text-amber-700 dark:text-amber-400">طابق السعر مع العبوة</span>
-                      <span className="inline-flex items-center gap-1 font-semibold text-teal-700 dark:text-teal-400">
-                        <span>عرض النشرة المترجمة</span>
-                        <ArrowLeft className="h-3.5 w-3.5" />
+                    <div className="mt-4 flex items-center justify-between gap-2 border-t border-slate-100 pt-3 text-xs dark:border-slate-800">
+                      <span className="inline-flex items-center gap-1 font-semibold text-teal-800 dark:text-teal-300">
+                        <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                        <span>راجع السعر الرسمي على العبوة أو في الصيدلية</span>
                       </span>
+                      <button
+                        type="button"
+                        onClick={() => onSelectHybridDrug(item)}
+                        className="inline-flex shrink-0 items-center gap-1 font-semibold text-teal-700 hover:underline dark:text-teal-400"
+                      >
+                        <span>عرض البطاقة</span>
+                        <ArrowLeft className="h-3.5 w-3.5" />
+                      </button>
                     </div>
-                  </button>
+                  </article>
                 ))}
               </div>
             </div>
@@ -891,13 +983,13 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                   مرجع فوري عبر المستشار الدوائي الذكي
                 </h2>
               </div>
-              <button
-                type="button"
-                onClick={() => onSelectHybridDrug(aiFallbackDrug)}
-                className="group flex w-full flex-col justify-between rounded-2xl border border-amber-300 bg-white p-6 text-right shadow-sm transition-colors hover:border-teal-700 dark:border-amber-800 dark:bg-slate-900"
-              >
+              <article className="group flex w-full flex-col justify-between rounded-2xl border border-amber-300 bg-white p-6 text-right shadow-sm transition-colors hover:border-teal-700 dark:border-amber-800 dark:bg-slate-900">
                 <div className="flex flex-wrap items-start justify-between gap-4">
-                  <div>
+                  <button
+                    type="button"
+                    onClick={() => onSelectHybridDrug(aiFallbackDrug)}
+                    className="text-right focus:outline-none"
+                  >
                     <p className="text-xs font-semibold text-amber-700 dark:text-amber-400">
                       {aiFallbackDrug.sourceLabel}
                     </p>
@@ -907,25 +999,51 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                     <p className="font-mono-num text-xs text-slate-500" dir="ltr">
                       {aiFallbackDrug.trade_name_en} · {aiFallbackDrug.active_ingredient}
                     </p>
-                  </div>
-                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700 dark:text-teal-400">
-                    <span>فتح البطاقة الكاملة والبدائل</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onSelectHybridDrug(aiFallbackDrug)}
+                    className="inline-flex h-10 items-center gap-1 rounded-xl border border-slate-200 px-3 text-xs font-semibold text-teal-700 hover:bg-slate-50 dark:border-slate-700 dark:text-teal-400 dark:hover:bg-slate-800"
+                  >
+                    <span>فتح البطاقة الكاملة</span>
                     <ArrowLeft className="h-4 w-4" />
-                  </span>
+                  </button>
                 </div>
+
+                {/* Prominent Action Row directly under drug name */}
+                <div className="mt-3 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => openLeafletModal(toLeafletTarget(aiFallbackDrug), false)}
+                    className="inline-flex min-h-[42px] flex-1 sm:flex-none items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-teal-700 via-emerald-700 to-teal-600 px-5 py-2.5 text-xs font-extrabold text-white shadow-xs transition-colors hover:from-teal-800 hover:to-emerald-700 whitespace-nowrap"
+                  >
+                    <BookOpen className="h-4 w-4 shrink-0" />
+                    <span>قراءة النشرة الداخلية الكاملة</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openLeafletModal(toLeafletTarget(aiFallbackDrug), true)}
+                    className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-teal-300 bg-teal-50 px-4 py-2.5 text-xs font-bold text-teal-900 transition-colors hover:bg-teal-100 dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-200 whitespace-nowrap shrink-0"
+                  >
+                    <Printer className="h-4 w-4 shrink-0" />
+                    <span>طباعة / حفظ النشرة PDF</span>
+                  </button>
+                </div>
+
                 <p className="mt-3 text-sm leading-relaxed text-slate-600 dark:text-slate-300">
                   {aiFallbackDrug.indications}
                 </p>
-                <p className="mt-3 text-xs font-medium text-amber-800 dark:text-amber-300">
-                  {aiFallbackDrug.price_notice}
-                </p>
-              </button>
+                <div className="mt-3 inline-flex items-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50/70 px-3 py-2 text-xs font-semibold text-teal-800 dark:border-teal-900 dark:bg-teal-950/40 dark:text-teal-300">
+                  <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-600" />
+                  <span>راجع السعر الرسمي على العبوة أو في الصيدلية</span>
+                </div>
+              </article>
             </div>
           )}
         </div>
       )}
 
-      {/* Alternatives & Cheapest Equivalent Modal */}
+      {/* Alternatives & Equivalents Modal */}
       {showCheapestModal && (
         <div
           role="dialog"
@@ -938,10 +1056,10 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                 <ArrowLeftRight className="h-5 w-5 text-amber-600" />
                 <div>
                   <h2 className="font-display text-base font-extrabold text-slate-900 dark:text-white">
-                    البدائل وأرخص مثيل في السوق المصري
+                    البدائل والمثائل المتطابقة
                   </h2>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    ابحث باسم الدواء أو المادة الفعالة لعرض المثائل مرتبة من الأقل سعراً
+                    اكتشف الأدوية التي تحتوي على نفس المادة الفعالة بدقة
                   </p>
                 </div>
               </div>
@@ -969,39 +1087,54 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
             </div>
 
             <div className="flex-1 space-y-2.5 overflow-y-auto p-6">
-              {cheapestSuggestions.map((item) => (
+              {alternativeSuggestions.map((item) => (
                 <div
                   key={item.id}
-                  className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 p-4 transition-colors hover:border-teal-600 dark:border-slate-800"
+                  className="flex flex-col gap-2.5 rounded-2xl border border-slate-200 p-4 transition-colors hover:border-teal-600 dark:border-slate-800"
                 >
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setShowCheapestModal(false);
-                      onSelectDrug(item.id);
-                    }}
-                    className="min-w-0 flex-1 text-right"
-                  >
-                    <p className="font-display text-sm font-bold text-slate-900 dark:text-white">
-                      {item.trade_name_ar}
-                    </p>
-                    <p className="font-mono-num text-[11px] text-slate-500" dir="ltr">
-                      {item.trade_name_en} · {item.active_ingredient}
-                    </p>
-                    {item.alternatives && item.alternatives.length > 0 && (
-                      <p className="mt-1 text-[11px] text-teal-700 dark:text-teal-400">
-                        البدائل: {item.alternatives.slice(0, 3).join('، ')}
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowCheapestModal(false);
+                        onSelectDrug(item.id);
+                      }}
+                      className="min-w-0 flex-1 text-right"
+                    >
+                      <p className="font-display text-sm font-bold text-slate-900 dark:text-white">
+                        {item.trade_name_ar}
                       </p>
-                    )}
-                  </button>
-                  <div className="flex items-center gap-3 shrink-0">
-                    {item.price_egp !== null ? (
-                      <span className="font-mono-num rounded-lg bg-emerald-50 px-3 py-1.5 text-sm font-extrabold text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
-                        {item.price_egp.toFixed(2)} ج.م
-                      </span>
-                    ) : (
-                      <span className="text-xs text-slate-400">—</span>
-                    )}
+                      <p className="font-mono-num text-[11px] text-slate-500" dir="ltr">
+                        {item.trade_name_en} · {item.active_ingredient}
+                      </p>
+                      {item.alternatives && item.alternatives.length > 0 && (
+                        <p className="mt-1 text-[11px] text-teal-700 dark:text-teal-400">
+                          البدائل: {item.alternatives.slice(0, 3).join('، ')}
+                        </p>
+                      )}
+                    </button>
+                    <span className="inline-flex items-center gap-1 rounded-lg border border-teal-200 bg-teal-50/80 px-2.5 py-1 text-[11px] font-semibold text-teal-800 dark:border-teal-800 dark:bg-teal-950/50 dark:text-teal-300 shrink-0">
+                      <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                      <span>راجع السعر الرسمي على العبوة أو في الصيدلية</span>
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => openLeafletModal(toLeafletTarget(item), false)}
+                      className="inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-lg bg-gradient-to-l from-teal-700 via-emerald-700 to-teal-600 px-3 text-[11px] font-bold text-white whitespace-nowrap"
+                    >
+                      <BookOpen className="h-3.5 w-3.5 shrink-0" />
+                      <span>قراءة النشرة الداخلية الكاملة</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openLeafletModal(toLeafletTarget(item), true)}
+                      className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-teal-300 bg-teal-50 px-3 text-[11px] font-bold text-teal-900 dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-200 whitespace-nowrap"
+                    >
+                      <Printer className="h-3.5 w-3.5 shrink-0" />
+                      <span>طباعة / حفظ النشرة PDF</span>
+                    </button>
                   </div>
                 </div>
               ))}
@@ -1016,6 +1149,16 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
         clientId={monetization.adsense_client_id}
         slotId={monetization.adsense_slot_detail || monetization.adsense_slot_home}
         label="إعلان أسفل قائمة الأدوية"
+      />
+
+      <DrugLeafletModal
+        drug={leafletModalTarget}
+        isOpen={Boolean(leafletModalTarget)}
+        autoPrint={leafletAutoPrint}
+        onClose={() => {
+          setLeafletModalTarget(null);
+          setLeafletAutoPrint(false);
+        }}
       />
     </div>
   );

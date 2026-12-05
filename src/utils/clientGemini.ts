@@ -8,13 +8,16 @@ import type {
   PrescriptionExtractedMed,
 } from '../types.ts';
 
-const VERCEL_CLIENT_MODEL = 'gemini-3.5-flash-lite';
+const PRIMARY_CLIENT_MODEL = 'gemini-3.5-flash-lite';
+const FALLBACK_CLIENT_MODELS = ['gemini-3.1-flash-lite', 'gemini-2.5-flash-lite'];
+const RETRY_DELAY_MS = 1500;
+const PRIMARY_RETRIES = 2;
 
 function getClientGeminiKey(): string {
   const key = (import.meta.env.VITE_GEMINI_API_KEY || '').trim();
   if (!key || key === 'MY_GEMINI_API_KEY') {
     throw new Error(
-      'لم يتم ضبط متغير البيئة VITE_GEMINI_API_KEY في إعدادات Vercel. أضفه في Environment Variables ثم أعد النشر لتشغيل الذكاء الاصطناعي مباشرة.'
+      'لم يتم ضبط متغير البيئة VITE_GEMINI_API_KEY في إعدادات الاستضافة. أضفه في Environment Variables ثم أعد النشر لتشغيل الذكاء الاصطناعي مباشرة.'
     );
   }
   return key;
@@ -29,12 +32,117 @@ export function isClientGeminiConfigured(): boolean {
   return Boolean(key && key !== 'MY_GEMINI_API_KEY');
 }
 
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function extractRawErrorText(err: unknown): string {
+  if (!err) return '';
+  if (err instanceof Error) return `${err.name} ${err.message}`;
+  if (typeof err === 'object') {
+    try {
+      return JSON.stringify(err);
+    } catch {
+      return String(err);
+    }
+  }
+  return String(err);
+}
+
+function isTransientPressureOrModelError(err: unknown): boolean {
+  const msg = extractRawErrorText(err).toLowerCase();
+  return (
+    msg.includes('503') ||
+    msg.includes('429') ||
+    msg.includes('unavailable') ||
+    msg.includes('high demand') ||
+    msg.includes('overloaded') ||
+    msg.includes('resource_exhausted') ||
+    msg.includes('rate limit') ||
+    msg.includes('quota') ||
+    msg.includes('not_found') ||
+    msg.includes('404') ||
+    msg.includes('try again')
+  );
+}
+
+export function toArabicGeminiError(err: unknown): string {
+  const msg = extractRawErrorText(err).toLowerCase();
+  if (msg.includes('vite_gemini_api_key')) {
+    return err instanceof Error ? err.message : 'مفتاح الذكاء الاصطناعي غير مضبوط.';
+  }
+  if (msg.includes('api_key_invalid') || msg.includes('permission_denied') || msg.includes('403') || msg.includes('401')) {
+    return 'مفتاح Google Gemini API غير صالح أو غير مصرح له حالياً. يرجى مراجعة إعدادات VITE_GEMINI_API_KEY.';
+  }
+  if (msg.includes('429') || msg.includes('resource_exhausted') || msg.includes('quota') || msg.includes('rate limit')) {
+    return 'تشهد خدمة الذكاء الاصطناعي ضغطاً مرتفعاً في الطلبات حالياً. انتظر لحظات ثم أعد المحاولة.';
+  }
+  if (msg.includes('503') || msg.includes('unavailable') || msg.includes('high demand') || msg.includes('overloaded')) {
+    return 'خوادم الذكاء الاصطناعي مزدحمة مؤقتاً في الوقت الحالي. تمت إعادة المحاولة تلقائياً، يرجى التجربة مجدداً بعد قليل.';
+  }
+  if (msg.includes('failed to fetch') || msg.includes('network') || msg.includes('timeout')) {
+    return 'تعذر الاتصال بخدمة الذكاء الاصطناعي؛ يرجى التأكد من استقرار الإنترنت ثم المحاولة مرة أخرى.';
+  }
+  return 'تعذر إتمام طلب الذكاء الاصطناعي حالياً. يرجى المحاولة مرة أخرى بعد لحظات.';
+}
+
+type GenerateContentRequestBody = Omit<Parameters<GoogleGenAI['models']['generateContent']>[0], 'model'>;
+
+/**
+ * Calls Google Gemini API with:
+ * - Automatic 2 retries (with 1.5s delay) on the primary model (`gemini-3.5-flash-lite`) when 503/429 occurs
+ * - Automatic background switch to fallback lite models if pressure persists
+ * - Clean Arabic error translation if every model/attempt fails
+ */
+async function generateContentWithResilience(ai: GoogleGenAI, request: GenerateContentRequestBody) {
+  let lastError: unknown = null;
+
+  // 1. Primary model with 2 automatic retries (3 total attempts)
+  for (let attempt = 0; attempt <= PRIMARY_RETRIES; attempt++) {
+    try {
+      return await ai.models.generateContent({
+        ...request,
+        model: PRIMARY_CLIENT_MODEL,
+      });
+    } catch (err) {
+      lastError = err;
+      if (!isTransientPressureOrModelError(err)) {
+        throw new Error(toArabicGeminiError(err));
+      }
+      if (attempt < PRIMARY_RETRIES) {
+        await sleep(RETRY_DELAY_MS);
+      }
+    }
+  }
+
+  // 2. Automatic silent switch to fallback models if pressure persists
+  for (const fallbackModel of FALLBACK_CLIENT_MODELS) {
+    for (let attempt = 0; attempt <= 1; attempt++) {
+      try {
+        return await ai.models.generateContent({
+          ...request,
+          model: fallbackModel,
+        });
+      } catch (err) {
+        lastError = err;
+        if (!isTransientPressureOrModelError(err)) {
+          throw new Error(toArabicGeminiError(err));
+        }
+        if (attempt === 0) {
+          await sleep(RETRY_DELAY_MS);
+        }
+      }
+    }
+  }
+
+  throw new Error(toArabicGeminiError(lastError));
+}
+
 export async function analyzeDrugImageClient(base64Data: string, mimeType: string): Promise<OcrScanResult> {
   const ai = getClientAi();
   const cleanBase64 = base64Data.includes(',') ? base64Data.split(',')[1] : base64Data;
 
-  const response = await ai.models.generateContent({
-    model: VERCEL_CLIENT_MODEL,
+  const response = await generateContentWithResilience(ai, {
     contents: {
       parts: [
         {
@@ -46,16 +154,15 @@ export async function analyzeDrugImageClient(base64Data: string, mimeType: strin
         {
           text: `أنت صيدلي خبير بسوق الدواء المصري. حلل هذه الصورة لعبوة دواء أو شريط دواء أو روشتة طبية بدقة.
 1. استخرج النصوص الظاهرة (عربي وإنجليزي) ورقم الباركود إن ظهر.
-2. تعرّف على الاسم التجاري للدواء حتى لو كان الاسم التجاري فقط هو الظاهر في الصورة (مثل Panadol أو Augmentin أو Concor أو Cataflam أو Antinal وغيرها).
-3. استنتج علمياً بدقة المادة الفعالة (detectedActiveIngredient) والتركيز (detectedStrength) والشكل الدوائي (detectedDosageForm) بناءً على الاسم التجاري الظاهر حتى لو لم تكن مكتوبة بوضوح على نفس الوجه الظاهر من العبوة.
+2. تعرّف على الاسم التجاري للدواء حتى لو كان الاسم التجاري فقط هو الظاهر في الصورة (مثل Omez أو Panadol أو Augmentin أو Concor أو Cataflam أو Antinal).
+3. استنتج بدقة علمية المادة الفعالة (detectedActiveIngredient) بالإنجليزية القياسية بدقة تامة دون الخلط بين المواد المتشابهة (مثلاً فرّق بدقة بين Omeprazole و Esomeprazole و Pantoprazole، وإذا كان الدواء بمادة واحدة لا تضف مواد أخرى)، وحدد التركيز (detectedStrength) والشكل الدوائي (detectedDosageForm).
 4. اكتب ملخصاً طبياً شاملاً ودقيقاً باللغة العربية (medicalSummary) يتضمن:
-   - activeIngredientAndStrength: المادة الفعالة والتركيز الكامل.
+   - activeIngredientAndStrength: المادة الفعالة الدقيقة والتركيز الكامل.
    - indications: دواعي الاستعمال الرئيسية بشكل واضح ومنظم.
    - sideEffects: الأعراض الجانبية المحتملة.
    - contraindicationsAndWarnings: موانع الاستخدام والتحذيرات المهمة.
    - dosageSummary: الجرعة المعتادة المرجعية.
-   - egyptianAlternatives: 3 إلى 5 بدائل أو مثائل تجارية متداولة في السوق المصري بنفس المادة الفعالة.
-5. أعط كلمات بحث نظيفة باللغتين العربية والإنجليزية تساعد في مطابقة الدواء مع قاعدة البيانات.`,
+5. مهم جداً: لا تقترح أو تخترع أسماء بدائل تجارية من عندك؛ اجعل egyptianAlternatives مصفوفة فارغة []. سيتم جلب المثائل المتاحة حصرياً من قاعدة البيانات المحلية حسب المادة الفعالة والتركيز.`,
         },
       ],
     },
@@ -126,9 +233,7 @@ export async function analyzeDrugImageClient(base64Data: string, mimeType: strin
           sideEffects: parsed.medicalSummary.sideEffects || '',
           contraindicationsAndWarnings: parsed.medicalSummary.contraindicationsAndWarnings || '',
           dosageSummary: parsed.medicalSummary.dosageSummary || '',
-          egyptianAlternatives: Array.isArray(parsed.medicalSummary.egyptianAlternatives)
-            ? parsed.medicalSummary.egyptianAlternatives.filter(Boolean).slice(0, 6)
-            : [],
+          egyptianAlternatives: [],
         }
       : undefined,
   };
@@ -148,8 +253,7 @@ export async function analyzePrescriptionClient(
   const ai = getClientAi();
   const cleanBase64 = base64Data.includes(',') ? base64Data.split(',')[1] : base64Data;
 
-  const response = await ai.models.generateContent({
-    model: VERCEL_CLIENT_MODEL,
+  const response = await generateContentWithResilience(ai, {
     contents: {
       parts: [
         {
@@ -162,7 +266,7 @@ export async function analyzePrescriptionClient(
           text: `أنت قارئ روشتات طبية متخصص في السوق المصري.
 اقرأ هذه الروشتة الطبية (سواء كانت مكتوبة بخط اليد أو مطبوعة) واستخرج كافة الأدوية المكتوبة فيها بدقة:
 1. استخرج النص الكامل الظاهر في الروشتة.
-2. لكل دواء في الروشتة حدد: الاسم كما ظهر في الروشتة (rawName)، الاسم الإنجليزي المصحح المتداول في الصيدليات المصرية (normalizedNameEn)، الاسم العربي (normalizedNameAr)، التركيز أو الجرعة إن وجدت (strengthOrDose)، الشكل الدوائي (dosageForm)، ملاحظة التكرار/الاستخدام المكتوبة إن وجدت (frequencyNote)، و2-3 أسماء بدائل شائعة تحتوي على نفس المادة الفعالة في السوق المصري (suggestedAlternatives).
+2. لكل دواء في الروشتة حدد: الاسم كما ظهر في الروشتة (rawName)، الاسم الإنجليزي المصحح المتداول في الصيدليات المصرية (normalizedNameEn)، الاسم العربي (normalizedNameAr)، التركيز أو الجرعة إن وجدت (strengthOrDose)، الشكل الدوائي (dosageForm)، وملاحظة التكرار/الاستخدام المكتوبة إن وجدت (frequencyNote). اجعل suggestedAlternatives مصفوفة فارغة []؛ سيتم جلب المثائل من قاعدة البيانات فقط.
 3. لا تخترع أدوية غير موجودة في الصورة، واذكر أي غموض في الخط بوضوح داخل confidenceNote.`,
         },
       ],
@@ -210,7 +314,7 @@ export async function analyzePrescriptionClient(
           strengthOrDose: m.strengthOrDose || '',
           dosageForm: m.dosageForm || '',
           frequencyNote: m.frequencyNote || '',
-          suggestedAlternatives: Array.isArray(m.suggestedAlternatives) ? m.suggestedAlternatives.slice(0, 5) : [],
+          suggestedAlternatives: [],
         }))
       : [],
   };
@@ -228,9 +332,7 @@ export async function askDrugAdvisorClient(params: {
         .slice(0, 6)
         .map(
           (d) =>
-            `- ${d.trade_name_ar} (${d.trade_name_en}) | المادة الفعالة: ${d.active_ingredient} | التركيز: ${d.strength} | الشكل: ${d.dosage_form} | السعر الاسترشادي: ${
-              d.price_egp !== null ? `${d.price_egp} ج.م` : 'غير مسجل حالياً'
-            } | التصنيف: ${d.therapeutic_class}`
+            `- ${d.trade_name_ar} (${d.trade_name_en}) | المادة الفعالة: ${d.active_ingredient} | التركيز: ${d.strength} | الشكل: ${d.dosage_form} | السعر: راجع السعر الرسمي على العبوة أو في الصيدلية | التصنيف: ${d.therapeutic_class}`
         )
         .join('\n')
     : 'لا توجد سجلات مطابقة مباشرة في قاعدة البيانات الحالية لهذا الاستفسار.';
@@ -242,8 +344,7 @@ export async function askDrugAdvisorClient(params: {
 
   const prompt = `${historyText ? `سجل المحادثة السابق:\n${historyText}\n\n` : ''}السياق المتاح من قاعدة بيانات فهرس الدواء المصري:\n${drugsSummary}\n\nسؤال المستخدم الحالي:\n${params.question}`;
 
-  const response = await ai.models.generateContent({
-    model: VERCEL_CLIENT_MODEL,
+  const response = await generateContentWithResilience(ai, {
     contents: prompt,
     config: {
       systemInstruction: `أنت «المستشار الدوائي الذكي» في تطبيق فهرس الدواء المصري (Egyptian Drug Index).
@@ -260,23 +361,38 @@ export async function askDrugAdvisorClient(params: {
 }
 
 export async function checkDrugInteractionClient(
-  drugA: string,
-  drugB: string,
-  localContext: string
+  drugAOrList: string | string[],
+  drugBOrContext: string,
+  localContextMaybe?: string
 ): Promise<DrugInteractionResult> {
   const ai = getClientAi();
+  const drugsList = (
+    Array.isArray(drugAOrList) ? drugAOrList : [drugAOrList, drugBOrContext]
+  )
+    .map((d) => d.trim())
+    .filter(Boolean)
+    .slice(0, 3);
+  const drugA = drugsList[0] || '';
+  const drugB = drugsList[1] || '';
+  const drugC = drugsList[2];
+  const localContext = Array.isArray(drugAOrList) ? drugBOrContext : localContextMaybe || '';
 
-  const response = await ai.models.generateContent({
-    model: VERCEL_CLIENT_MODEL,
-    contents: `افحص التداخل الدوائي العلمي المحتمل بين الدواءين التاليين:
-الدواء الأول: ${drugA}
-الدواء الثاني: ${drugB}
+  const numberedDrugs = drugsList.map((d, idx) => `${idx + 1}. ${d}`).join('\n');
+
+  const response = await generateContentWithResilience(ai, {
+    contents: `افحص التداخلات والتعارضات الدوائية العلمية المحتملة عند تناول الأدوية التالية معاً:
+${numberedDrugs}
 
 بيانات من قاعدة فهرس الدواء المصري (إن وجدت):
 ${localContext || 'اعتمد على المراجع الصيدلانية القياسية.'}
 
 قواعد صارمة:
-- حدد درجة التداخل بدقة من القيم التالية فقط: none أو mild أو moderate أو severe.
+- افحص جميع التفاعلات الثنائية والثلاثية المحتملة بين هذه الأدوية معاً.
+- حدد درجة التداخل الإجمالية بدقة من القيم التالية فقط: none أو mild أو moderate أو severe.
+  * اختر none إذا كانت الأدوية آمنة تماماً معاً دون تداخلات سريرية مؤثرة.
+  * اختر mild أو moderate إذا كان الجمع يتطلب استشارة طبيب أو مراقبة أو فصلاً زمنياً.
+  * اختر severe إذا كان هناك تعارض خطير يجب تجنبه.
+- قدّم في severityLabelAr عنواناً عربياً واضحاً ومختصراً (مثل: آمن تماماً، أو يتطلب استشارة طبيب، أو تعارض خطير يجب تجنبه).
 - قدّم ملخصاً علمياً مبسطاً باللغة العربية، وآلية التداخل المحتملة، وتوصيات السلامة.
 - لا تشخص حالة المستخدم ولا تصف دواءً بديلاً بعينه، وأكد على مراجعة الطبيب أو الصيدلي.`,
     config: {
@@ -310,14 +426,23 @@ ${localContext || 'اعتمد على المراجع الصيدلانية الق�
       ? (parsed.severity as DrugInteractionResult['severity'])
       : 'moderate';
 
+  const defaultLabel =
+    severity === 'none'
+      ? 'آمن تماماً'
+      : severity === 'severe'
+      ? 'تعارض خطير يجب تجنبه'
+      : 'يتطلب استشارة طبيب';
+
   return {
     drugA,
     drugB,
+    drugC,
+    drugs: drugsList,
     severity,
-    severityLabelAr: parsed.severityLabelAr || 'تداخل محتمل يتطلب مراجعة',
-    summaryAr: parsed.summaryAr || 'تم تقييم التداخل بين المستحضرين.',
+    severityLabelAr: parsed.severityLabelAr || defaultLabel,
+    summaryAr: parsed.summaryAr || 'تم تقييم التداخل الدوائي بين المستحضرات المحددة.',
     mechanismAr: parsed.mechanismAr || '',
-    recommendationsAr: parsed.recommendationsAr || 'راجع الصيدلي أو الطبيب المعالج قبل الجمع بين الدواءين.',
+    recommendationsAr: parsed.recommendationsAr || 'راجع الصيدلي أو الطبيب المعالج قبل الجمع بين هذه الأدوية.',
     consultWarning:
       parsed.consultWarning || 'هذه المعلومات مرجعية ولا تغني عن مراجعة الطبيب المعالج أو الصيدلي.',
   };
@@ -330,14 +455,14 @@ export async function lookupDrugViaAiClient(query: string, barcode?: string): Pr
     const target = query.trim() || barcode?.trim() || '';
     if (!target) return null;
 
-    const response = await ai.models.generateContent({
-      model: VERCEL_CLIENT_MODEL,
+    const response = await generateContentWithResilience(ai, {
       contents: `ابحث وقدم بطاقة مرجعية علمية باللغة العربية عن الدواء أو المادة الفعالة التالية: "${target}"${
         barcode ? ` (باركود: ${barcode})` : ''
       }.
 قواعد صارمة:
 - إذا لم يكن الاسم اسماً لدواء أو مادة فعالة معروفة طبياً، اضبط recognized على false.
 - لا تخترع سعراً بالجنيه المصري أبداً.
+- لا تخترع أسماء بدائل تجارية؛ اترك alternatives_suggestions مصفوفة فارغة [].
 - قدّم معلومات دوائية مرجعية غير تشخيصية.`,
       config: {
         responseMimeType: 'application/json',
@@ -396,9 +521,7 @@ export async function lookupDrugViaAiClient(query: string, barcode?: string): Pr
       barcode: barcode || '',
       image_url: '',
       leaflet_pdf_url: '',
-      alternatives_suggestions: Array.isArray(parsed.alternatives_suggestions)
-        ? parsed.alternatives_suggestions
-        : [],
+      alternatives_suggestions: [],
       price_notice:
         'تنبيه مهم: هذه البيانات مولّدة فورياً عبر المستشار الدوائي. لا يتوفر سعر رسمي مؤكد — يرجى مطابقة السعر مع العبوة واستشارة الصيدلي.',
     };
@@ -426,8 +549,7 @@ export async function translateExternalDrugsClient(records: HybridDrugRecord[]):
       drug_interactions: r.drug_interactions.slice(0, 320),
     }));
 
-    const response = await ai.models.generateContent({
-      model: VERCEL_CLIENT_MODEL,
+    const response = await generateContentWithResilience(ai, {
       contents: `ترجم ولخّص بيانات الأدوية التالية من الإنجليزية إلى لغة عربية طبية واضحة وموجزة:\n${JSON.stringify(
         compactInput
       )}`,
@@ -497,10 +619,9 @@ export async function generateDrugLeafletClient(params: {
 }): Promise<DrugLeafletData> {
   const ai = getClientAi();
 
-  const response = await ai.models.generateContent({
-    model: VERCEL_CLIENT_MODEL,
-    contents: `أنت مرجع صيدلاني عربي متخصص في الدستور الدوائي المصري.
-اكتب النشرة الطبية الكاملة باللغة العربية الفصحى الواضحة والمنسقة للدواء التالي:
+  const response = await generateContentWithResilience(ai, {
+    contents: `أنت مرجع صيدلاني عربي متخصص في الدستور الدوائي المصري والنشرات الداخلية المعتمدة للأدوية.
+اكتب النشرة الطبية الداخلية المعتمدة الكاملة باللغة العربية الفصحى الواضحة والمنظمة للدواء التالي:
 - الاسم التجاري: ${params.trade_name_ar} (${params.trade_name_en})
 - المادة الفعالة: ${params.active_ingredient || 'استنتجها بدقة من الاسم التجاري'}
 - التركيز المسجل: ${params.strength || 'غير مسجل — استنتجه بدقة'}
@@ -508,17 +629,22 @@ export async function generateDrugLeafletClient(params: {
 - الشركة المنتجة: ${params.manufacturer || 'غير مسجلة — اذكر الشركة المنتجة المعروفة في مصر أو عالمياً إن توفرت'}
 - التصنيف: ${params.therapeutic_class || 'غير محدد'}
 
-قدّم بيانات مرجعية علمية دقيقة وغير تشخيصية لكل من:
+قدّم بيانات علمية مرجعية دقيقة ومنظمة لكل من الأقسام الثمانية التالية:
 1. scientific_name: الاسم العلمي القياسي للمادة الفعالة.
 2. active_ingredient: المادة الفعالة والتركيز الكامل.
 3. strength: التركيز المعتاد لهذا المستحضر (مثلاً 500 mg أو 1 gm).
 4. manufacturer: اسم الشركة المنتجة المعروفة لهذا الدواء في مصر (إن لم يكن مسجلاً).
-5. indications: دواعي الاستعمال بالتفصيل المبسط.
-6. dosage_administration: الجرعة وطريقة الاستخدام المعتادة وفق النشرات المرجعية (مع تذكير بمراجعة الطبيب).
-7. side_effects: الأعراض الجانبية المحتملة الشائعة والنادرة المهمة.
-8. contraindications: موانع الاستخدام القطعية.
-9. warnings: التحذيرات والاحتياطات المهمة (الحمل، الرضاعة، الكبد، الكلى، إلخ).
-10. drug_interactions: أهم التداخلات الدوائية المحتملة.`,
+5. composition: التركيب والمادة الفعالة والتركيز الكامل لكل وحدة جرعة (قرص/كبسولة/أمبول/مل) والمواد الفعالة بدقة.
+6. pharmacological_properties: الخواص الدوائية (التأثير الدوائي وآلية عمل المادة الفعالة في الجسم وخصائص الامتصاص).
+7. indications: دواعي الاستعمال بالتفصيل المبسط والواضح.
+8. dosage_administration: طريقة الاستخدام العامة والإرشادات المصاحبة للجرعة (قبل/بعد الأكل، مدة العلاج، تذكير بمراجعة الطبيب).
+9. dosage_adults: الجرعة المعتادة الموصى بها للبالغين والحد الأقصى اليومي إن وجد.
+10. dosage_children: الجرعة للأطفال والمراهقين (أو التوضيح الدقيق إذا كان غير مناسب للأطفال أو يُحسب حسب الوزن تحت إشراف طبي).
+11. warnings: التحذيرات والاحتياطات الخاصة (الحمل، الرضاعة، قصور الكبد أو الكلى، القيادة، كبار السن).
+12. contraindications: موانع الاستخدام القطعية والحساسية المفرطة.
+13. side_effects: الأعراض الجانبية المحتملة (الشائعة والأقل شيوعاً التي تستدعي استشارة الطبيب).
+14. drug_interactions: التفاعلات الدوائية مع الأدوية الأخرى والأطعمة والمكملات.
+15. storage_conditions: ظروف الحفظ والتخزين القياسية (درجة الحرارة الموصى بها، الحماية من الرطوبة والضوء، الحفظ بعيداً عن متناول الأطفال).`,
     config: {
       responseMimeType: 'application/json',
       responseSchema: {
@@ -528,14 +654,31 @@ export async function generateDrugLeafletClient(params: {
           active_ingredient: { type: Type.STRING },
           strength: { type: Type.STRING },
           manufacturer: { type: Type.STRING },
+          composition: { type: Type.STRING },
+          pharmacological_properties: { type: Type.STRING },
           indications: { type: Type.STRING },
           dosage_administration: { type: Type.STRING },
-          side_effects: { type: Type.STRING },
-          contraindications: { type: Type.STRING },
+          dosage_adults: { type: Type.STRING },
+          dosage_children: { type: Type.STRING },
           warnings: { type: Type.STRING },
+          contraindications: { type: Type.STRING },
+          side_effects: { type: Type.STRING },
           drug_interactions: { type: Type.STRING },
+          storage_conditions: { type: Type.STRING },
         },
-        required: ['indications', 'dosage_administration', 'side_effects', 'contraindications', 'warnings'],
+        required: [
+          'composition',
+          'pharmacological_properties',
+          'indications',
+          'dosage_administration',
+          'dosage_adults',
+          'dosage_children',
+          'warnings',
+          'contraindications',
+          'side_effects',
+          'drug_interactions',
+          'storage_conditions',
+        ],
       },
     },
   });
@@ -546,13 +689,17 @@ export async function generateDrugLeafletClient(params: {
     active_ingredient: parsed.active_ingredient || params.active_ingredient || '',
     strength: parsed.strength || params.strength || '',
     manufacturer: parsed.manufacturer || params.manufacturer || '',
+    composition: parsed.composition || '',
+    pharmacological_properties: parsed.pharmacological_properties || '',
     indications: parsed.indications || '',
     dosage_administration: parsed.dosage_administration || '',
+    dosage_adults: parsed.dosage_adults || '',
+    dosage_children: parsed.dosage_children || '',
     side_effects: parsed.side_effects || '',
     contraindications: parsed.contraindications || '',
     warnings: parsed.warnings || '',
     drug_interactions: parsed.drug_interactions || '',
+    storage_conditions: parsed.storage_conditions || '',
     cachedAt: new Date().toISOString(),
   };
 }
-

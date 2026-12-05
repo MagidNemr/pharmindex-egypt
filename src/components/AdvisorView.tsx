@@ -1,24 +1,22 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
-  AlertTriangle,
   ArrowLeftRight,
   Baby,
   Bot,
   Calculator,
-  CheckCircle2,
   Loader2,
   Send,
   ShieldAlert,
   X,
 } from 'lucide-react';
-import type { AdvisorMessage, Drug, DrugInteractionResult } from '../types.ts';
+import type { AdvisorMessage, Drug } from '../types.ts';
 import {
   askDrugAdvisorClient,
-  checkDrugInteractionClient,
   isClientGeminiConfigured,
 } from '../utils/clientGemini.ts';
 import { fetchApiJson, StaticHostUnavailableError } from '../utils/safeApiFetch.ts';
 import { loadStaticEgyptianDrugs, matchKeywordsInCatalog } from '../utils/staticCatalogFallback.ts';
+import { DrugInteractionChecker } from './DrugInteractionChecker.tsx';
 
 interface AdvisorViewProps {
   initialTab?: AdvisorTab;
@@ -156,12 +154,17 @@ const STARTER_PROMPTS = [
 ];
 
 export const AdvisorView: React.FC<AdvisorViewProps> = ({
+  initialTab = 'chat',
   focusedDrug,
   catalogDrugs,
   onClearFocusedDrug,
   onSelectDrug,
 }) => {
-  const [activeTab, setActiveTab] = useState<AdvisorTab>('chat');
+  const [activeTab, setActiveTab] = useState<AdvisorTab>(initialTab);
+
+  useEffect(() => {
+    setActiveTab(initialTab);
+  }, [initialTab]);
 
   // Chat state
   const [messages, setMessages] = useState<AdvisorMessage[]>([]);
@@ -172,13 +175,6 @@ export const AdvisorView: React.FC<AdvisorViewProps> = ({
   // Pediatric calculator state
   const [weightKg, setWeightKg] = useState<number>(12);
   const [selectedPresetId, setSelectedPresetId] = useState<string>(PEDIATRIC_PRESETS[0].id);
-
-  // Interaction checker state
-  const [drugA, setDrugA] = useState('Panadol Extra');
-  const [drugB, setDrugB] = useState('Cataflam');
-  const [checkingInteraction, setCheckingInteraction] = useState(false);
-  const [interactionError, setInteractionError] = useState<string | null>(null);
-  const [interactionResult, setInteractionResult] = useState<DrugInteractionResult | null>(null);
 
   const selectedPreset = useMemo(
     () => PEDIATRIC_PRESETS.find((p) => p.id === selectedPresetId) || PEDIATRIC_PRESETS[0],
@@ -297,58 +293,6 @@ export const AdvisorView: React.FC<AdvisorViewProps> = ({
     } finally {
       setLoading(false);
     }
-  };
-
-  const handleCheckInteraction = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!drugA.trim() || !drugB.trim() || checkingInteraction) return;
-    setCheckingInteraction(true);
-    setInteractionError(null);
-    setInteractionResult(null);
-
-    const runClientInteraction = async () => {
-      const allCatalog = catalogDrugs.length > 0 ? catalogDrugs : await loadStaticEgyptianDrugs();
-      const matchesA = matchKeywordsInCatalog(allCatalog, [drugA.trim()]);
-      const matchesB = matchKeywordsInCatalog(allCatalog, [drugB.trim()]);
-      const contextLines = [...matchesA.slice(0, 2), ...matchesB.slice(0, 2)]
-        .map((d) => `${d.trade_name_ar} (${d.trade_name_en}) - المادة الفعالة: ${d.active_ingredient}`)
-        .join('\n');
-      const result = await checkDrugInteractionClient(drugA.trim(), drugB.trim(), contextLines);
-      setInteractionResult(result);
-    };
-
-    try {
-      if (isClientGeminiConfigured()) {
-        await runClientInteraction();
-        return;
-      }
-      const data = await fetchApiJson<DrugInteractionResult>('/api/ai/check-interaction', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ drugA: drugA.trim(), drugB: drugB.trim() }),
-      });
-      setInteractionResult(data);
-    } catch (err) {
-      if (err instanceof StaticHostUnavailableError) {
-        try {
-          await runClientInteraction();
-          return;
-        } catch (clientErr) {
-          setInteractionError(clientErr instanceof Error ? clientErr.message : 'تعذر فحص التداخل الدوائي.');
-          return;
-        }
-      }
-      setInteractionError(err instanceof Error ? err.message : 'حدث خطأ أثناء فحص التداخل الدوائي.');
-    } finally {
-      setCheckingInteraction(false);
-    }
-  };
-
-  const severityStyles: Record<DrugInteractionResult['severity'], string> = {
-    none: 'border-emerald-300 bg-emerald-50 text-emerald-950 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200',
-    mild: 'border-sky-300 bg-sky-50 text-sky-950 dark:border-sky-800 dark:bg-sky-950/40 dark:text-sky-200',
-    moderate: 'border-amber-300 bg-amber-50 text-amber-950 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200',
-    severe: 'border-red-300 bg-red-50 text-red-950 dark:border-red-800 dark:bg-red-950/40 dark:text-red-200',
   };
 
   return (
@@ -641,123 +585,10 @@ export const AdvisorView: React.FC<AdvisorViewProps> = ({
 
       {/* TAB 3: Drug-Drug Interaction Checker */}
       {activeTab === 'interactions' && (
-        <section className="space-y-6 rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex items-center gap-2.5">
-            <ArrowLeftRight className="h-5 w-5 text-teal-700 dark:text-teal-400" />
-            <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
-              فحص التداخل والتعارض بين دواءين
-            </h2>
-          </div>
-
-          <datalist id="egypt-drugs-datalist">
-            {catalogDrugs.slice(0, 200).map((d) => (
-              <option key={d.id} value={d.trade_name_en}>
-                {d.trade_name_ar} ({d.active_ingredient})
-              </option>
-            ))}
-          </datalist>
-
-          <form onSubmit={handleCheckInteraction} className="space-y-4">
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div className="space-y-1.5">
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">الدواء الأول:</label>
-                <input
-                  type="text"
-                  list="egypt-drugs-datalist"
-                  value={drugA}
-                  onChange={(e) => setDrugA(e.target.value)}
-                  placeholder="مثال: Augmentin أو Warfarin"
-                  className="h-11 w-full rounded-xl border border-slate-300 bg-slate-50 px-3 text-sm text-slate-900 focus:border-teal-700 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-                  required
-                />
-              </div>
-              <div className="space-y-1.5">
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">الدواء الثاني:</label>
-                <input
-                  type="text"
-                  list="egypt-drugs-datalist"
-                  value={drugB}
-                  onChange={(e) => setDrugB(e.target.value)}
-                  placeholder="مثال: Cataflam أو Aspirin"
-                  className="h-11 w-full rounded-xl border border-slate-300 bg-slate-50 px-3 text-sm text-slate-900 focus:border-teal-700 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-                  required
-                />
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex flex-wrap gap-2 text-[11px]">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDrugA('Aspirin');
-                    setDrugB('Ibuprofen');
-                  }}
-                  className="rounded-lg border border-slate-200 px-2.5 py-1 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
-                >
-                  مثال: Aspirin + Ibuprofen
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setDrugA('Augmentin');
-                    setDrugB('Allopurinol');
-                  }}
-                  className="rounded-lg border border-slate-200 px-2.5 py-1 text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
-                >
-                  مثال: Augmentin + Allopurinol
-                </button>
-              </div>
-
-              <button
-                type="submit"
-                disabled={checkingInteraction || !drugA.trim() || !drugB.trim()}
-                className="inline-flex h-11 items-center gap-2 rounded-xl bg-teal-700 px-5 text-xs font-semibold text-white hover:bg-teal-800 disabled:opacity-50"
-              >
-                {checkingInteraction ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowLeftRight className="h-4 w-4" />}
-                <span>فحص التعارض الآن</span>
-              </button>
-            </div>
-          </form>
-
-          {interactionError && (
-            <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-xs text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">
-              {interactionError}
-            </div>
-          )}
-
-          {interactionResult && (
-            <div className={`space-y-4 rounded-2xl border p-5 ${severityStyles[interactionResult.severity]}`}>
-              <div className="flex items-center gap-2.5">
-                {interactionResult.severity === 'none' ? (
-                  <CheckCircle2 className="h-5 w-5 shrink-0" />
-                ) : (
-                  <AlertTriangle className="h-5 w-5 shrink-0" />
-                )}
-                <div>
-                  <h3 className="font-display text-base font-bold">{interactionResult.severityLabelAr}</h3>
-                  <p className="text-xs opacity-85">
-                    بين <strong>{interactionResult.drugA}</strong> و<strong>{interactionResult.drugB}</strong>
-                  </p>
-                </div>
-              </div>
-
-              <p className="text-sm leading-7">{interactionResult.summaryAr}</p>
-
-              {interactionResult.mechanismAr && (
-                <div className="border-t border-current/15 pt-3 text-xs leading-relaxed">
-                  <strong>الآلية العلمية:</strong> {interactionResult.mechanismAr}
-                </div>
-              )}
-
-              <div className="border-t border-current/15 pt-3 text-xs leading-relaxed">
-                <strong>توصيات السلامة:</strong> {interactionResult.recommendationsAr}
-              </div>
-
-              <p className="text-[11px] font-semibold opacity-90">{interactionResult.consultWarning}</p>
-            </div>
-          )}
-        </section>
+        <DrugInteractionChecker
+          catalogDrugs={catalogDrugs}
+          initialDrugA={focusedDrug?.trade_name_en || focusedDrug?.trade_name_ar}
+        />
       )}
     </div>
   );

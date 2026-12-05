@@ -495,11 +495,9 @@ export const DrugVisual: React.FC<DrugVisualProps> = ({
             <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5 dark:border-slate-800">
               <div>
                 <p className="font-display text-sm font-extrabold text-slate-900 dark:text-white">{alt}</p>
-                {drugPriceEgp !== undefined && drugPriceEgp !== null && (
-                  <p className="font-mono-num text-xs font-bold text-emerald-700 dark:text-emerald-400">
-                    السعر الرسمي: {drugPriceEgp.toFixed(2)} ج.م
-                  </p>
-                )}
+                <p className="text-xs font-semibold text-teal-700 dark:text-teal-400">
+                  راجع السعر الرسمي على العبوة أو في الصيدلية
+                </p>
               </div>
               <button
                 type="button"
