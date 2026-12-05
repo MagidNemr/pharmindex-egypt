@@ -204,10 +204,17 @@ export async function loadStaticEgyptianDrugs(): Promise<Drug[]> {
           : Array.isArray((json as { drugs?: unknown[] })?.drugs)
           ? (json as { drugs: unknown[] }).drugs
           : [];
-        const mapped = arr
-          .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
-          .map(mapRawItemToDrug)
-          .filter((d) => d.trade_name_ar || d.trade_name_en);
+       const seenDrugs = new Set<string>();
+const mapped = arr
+  .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+  .map(mapRawItemToDrug)
+  .filter((d) => {
+    if (!d.trade_name_ar && !d.trade_name_en) return false;
+    const dedupeKey = `${normalizeArabicSearchText(d.trade_name_en)}|${normalizeArabicSearchText(d.strength)}|${normalizeArabicSearchText(d.dosage_form)}`;
+    if (seenDrugs.has(dedupeKey)) return false;
+    seenDrugs.add(dedupeKey);
+    return true;
+  });
 
         if (mapped.length > 0) {
           inMemoryCatalog = mapped;
