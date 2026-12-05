@@ -82,6 +82,8 @@ interface DrugDetailViewProps {
   onSearchTerm: (q: string) => void;
   onAskAdvisor: (drug: Pick<Drug, 'id' | 'trade_name_ar' | 'trade_name_en' | 'active_ingredient' | 'strength'>) => void;
   monetization: Omit<MonetizationSettings, 'admob_app_id' | 'admob_banner_unit_id' | 'updated_at'>;
+  onBeforeOpenLeaflet?: () => boolean;
+  onAfterCloseLeaflet?: () => void;
 }
 
 export const DrugDetailView: React.FC<DrugDetailViewProps> = ({
@@ -100,6 +102,8 @@ export const DrugDetailView: React.FC<DrugDetailViewProps> = ({
   onSearchTerm,
   onAskAdvisor,
   monetization,
+  onBeforeOpenLeaflet,
+  onAfterCloseLeaflet,
 }) => {
   const activeRecord = drug || externalDrug;
 
@@ -115,6 +119,7 @@ export const DrugDetailView: React.FC<DrugDetailViewProps> = ({
   const [reminderSavedNotice, setReminderSavedNotice] = useState<string | null>(null);
 
   const openLeafletModal = (autoPrint: boolean) => {
+    if (onBeforeOpenLeaflet && !onBeforeOpenLeaflet()) return;
     setLeafletModalAutoPrint(autoPrint);
     setLeafletModalOpen(true);
   };
@@ -319,6 +324,7 @@ export const DrugDetailView: React.FC<DrugDetailViewProps> = ({
 
   const handleDownloadLeafletPdf = async () => {
     if (downloadingPdf) return;
+    if (onBeforeOpenLeaflet && !onBeforeOpenLeaflet()) return;
     setDownloadingPdf(true);
     setPdfFeedback(null);
     try {
@@ -938,6 +944,7 @@ export const DrugDetailView: React.FC<DrugDetailViewProps> = ({
         onClose={() => {
           setLeafletModalOpen(false);
           setLeafletModalAutoPrint(false);
+          onAfterCloseLeaflet?.();
         }}
       />
     </article>

@@ -24,6 +24,7 @@ interface AdvisorViewProps {
   catalogDrugs: Drug[];
   onClearFocusedDrug: () => void;
   onSelectDrug: (id: number) => void;
+  onBeforeCheckInteraction?: () => boolean;
 }
 
 type AdvisorTab = 'chat' | 'pediatric' | 'interactions';
@@ -159,6 +160,7 @@ export const AdvisorView: React.FC<AdvisorViewProps> = ({
   catalogDrugs,
   onClearFocusedDrug,
   onSelectDrug,
+  onBeforeCheckInteraction,
 }) => {
   const [activeTab, setActiveTab] = useState<AdvisorTab>(initialTab);
 
@@ -588,6 +590,7 @@ export const AdvisorView: React.FC<AdvisorViewProps> = ({
         <DrugInteractionChecker
           catalogDrugs={catalogDrugs}
           initialDrugA={focusedDrug?.trade_name_en || focusedDrug?.trade_name_ar}
+          onBeforeCheck={onBeforeCheckInteraction}
         />
       )}
     </div>

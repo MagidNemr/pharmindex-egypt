@@ -20,6 +20,7 @@ import {
   UserCheck,
   X,
 } from 'lucide-react';
+import { ActivationLockModal } from './components/ActivationLockModal.tsx';
 import { AdminView } from './components/AdminView.tsx';
 import { AdvisorView } from './components/AdvisorView.tsx';
 import { CatalogView } from './components/CatalogView.tsx';
@@ -29,14 +30,25 @@ import { OfflineIndicator } from './components/OfflineIndicator.tsx';
 import { PWABuilderGuideView } from './components/PWABuilderGuideView.tsx';
 import { ScannerView } from './components/ScannerView.tsx';
 import { SplashScreen } from './components/SplashScreen.tsx';
+import { TrialStatusBanner } from './components/TrialStatusBanner.tsx';
 import type {
   Drug,
   DrugWithAlternatives,
   HybridDrugRecord,
   HybridSearchResponse,
+  LicenseSettings,
   MonetizationSettings,
   PillReminder,
 } from './types.ts';
+import {
+  MAX_FREE_TRIALS,
+  getStoredActivationWhatsapp,
+  readLocalLicenseState,
+  resetLocalDeviceTrial,
+  saveStoredActivationKey,
+  saveStoredActivationWhatsapp,
+  saveTrialUsedCount,
+} from './utils/licensing.ts';
 import {
   REMINDERS_STORAGE_KEY,
   playReminderChime,
@@ -112,6 +124,14 @@ export default function App() {
     adsense_slot_home: '',
     adsense_slot_detail: '',
   });
+
+  // Lifted Admin Session (memory-only for security) & Device-Bound Trial/Activation State
+  const [adminToken, setAdminToken] = useState<string | null>(null);
+  const [adminUsername, setAdminUsername] = useState<string>('');
+  const [licenseState, setLicenseState] = useState(readLocalLicenseState);
+  const [activationWhatsapp, setActivationWhatsapp] = useState<string>(getStoredActivationWhatsapp);
+  const [showActivationModal, setShowActivationModal] = useState(false);
+  const [allowCurrentThirdResult, setAllowCurrentThirdResult] = useState(false);
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', darkMode);
@@ -212,6 +232,18 @@ export default function App() {
     }
   }, []);
 
+  const fetchLicenseConfig = useCallback(async () => {
+    try {
+      const data = await fetchApiJson<LicenseSettings>('/api/license/config');
+      if (data?.activation_whatsapp) {
+        const cleaned = saveStoredActivationWhatsapp(data.activation_whatsapp);
+        setActivationWhatsapp(cleaned);
+      }
+    } catch {
+      // Keep cached/default WhatsApp number offline or on static host
+    }
+  }, []);
+
   const fetchDrugs = useCallback(
     async (forceGlobal = false) => {
       if (forceGlobal) {
@@ -298,7 +330,8 @@ export default function App() {
 
   useEffect(() => {
     fetchMonetization();
-  }, [fetchMonetization]);
+    fetchLicenseConfig();
+  }, [fetchMonetization, fetchLicenseConfig]);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -318,7 +351,39 @@ export default function App() {
     return undefined;
   }, [loadingCatalog, searchQuery, drugs.length, fetchDrugs]);
 
+  const isAdminLoggedIn = Boolean(adminToken);
+  const isHardLocked =
+    !isAdminLoggedIn && !licenseState.isActivated && licenseState.usedTrials >= MAX_FREE_TRIALS;
+  const remainingTrials = Math.max(0, MAX_FREE_TRIALS - licenseState.usedTrials);
+
+  const consumeTrialOperation = useCallback((): boolean => {
+    if (adminToken || licenseState.isActivated) {
+      return true;
+    }
+    if (licenseState.usedTrials >= MAX_FREE_TRIALS) {
+      setAllowCurrentThirdResult(false);
+      setShowActivationModal(true);
+      return false;
+    }
+    const nextUsed = saveTrialUsedCount(licenseState.usedTrials + 1);
+    setLicenseState((prev) => ({
+      ...prev,
+      usedTrials: nextUsed,
+    }));
+    if (nextUsed >= MAX_FREE_TRIALS) {
+      setAllowCurrentThirdResult(true);
+    }
+    return true;
+  }, [adminToken, licenseState.isActivated, licenseState.usedTrials]);
+
+  const handleAfterCloseThirdModal = useCallback(() => {
+    if (!adminToken && !licenseState.isActivated && licenseState.usedTrials >= MAX_FREE_TRIALS) {
+      setAllowCurrentThirdResult(false);
+    }
+  }, [adminToken, licenseState.isActivated, licenseState.usedTrials]);
+
   const openDrugDetail = async (id: number) => {
+    if (!consumeTrialOperation()) return;
     setRoute('detail');
     setSelectedExternalDrug(null);
     setLoadingDetail(true);
@@ -344,6 +409,7 @@ export default function App() {
   };
 
   const openHybridDrugDetail = (record: HybridDrugRecord) => {
+    if (!consumeTrialOperation()) return;
     setSelectedDrug(null);
     setSelectedExternalDrug(record);
     setDetailError(null);
@@ -354,6 +420,13 @@ export default function App() {
 
   const handleNavigate = (nextRoute: AppRoute) => {
     setShowMobileMoreDrawer(false);
+    if (nextRoute === 'admin') {
+      setShowActivationModal(false);
+      setRoute('admin');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    setAllowCurrentThirdResult(false);
     if (nextRoute === 'catalog') {
       setShowFavoritesOnly(false);
     }
@@ -363,15 +436,47 @@ export default function App() {
 
   const openFavoritesView = () => {
     setShowMobileMoreDrawer(false);
+    setAllowCurrentThirdResult(false);
     setShowFavoritesOnly(true);
     setRoute('catalog');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const handleActivated = (validKey: string) => {
+    const normalizedKey = saveStoredActivationKey(validKey);
+    setLicenseState((prev) => ({
+      ...prev,
+      activationKey: normalizedKey,
+      isActivated: true,
+    }));
+    setAllowCurrentThirdResult(false);
+    setShowActivationModal(false);
+  };
+
+  const handleResetMyDeviceTrial = () => {
+    const fresh = resetLocalDeviceTrial();
+    setLicenseState(fresh);
+    setAllowCurrentThirdResult(false);
+    setShowActivationModal(false);
+  };
+
+  const activationModalOpen =
+    route !== 'admin' &&
+    (showActivationModal || (isHardLocked && !allowCurrentThirdResult));
+
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 pb-24 md:pb-0 dark:bg-slate-950 dark:text-slate-100">
       <SplashScreen />
       <Navbar activeRoute={route} onNavigate={handleNavigate} />
+      <TrialStatusBanner
+        deviceId={licenseState.deviceId}
+        usedTrials={licenseState.usedTrials}
+        remainingTrials={remainingTrials}
+        isActivated={licenseState.isActivated}
+        isAdminLoggedIn={isAdminLoggedIn}
+        onOpenActivation={() => setShowActivationModal(true)}
+        onOpenAdmin={() => handleNavigate('admin')}
+      />
 
       <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
         {route === 'catalog' && (
@@ -427,6 +532,9 @@ export default function App() {
               setShowFavoritesOnly(false);
             }}
             monetization={monetization}
+            onBeforeOpenLeaflet={consumeTrialOperation}
+            onAfterCloseLeaflet={handleAfterCloseThirdModal}
+            onBeforeCheckInteraction={consumeTrialOperation}
           />
         )}
 
@@ -454,6 +562,8 @@ export default function App() {
               handleNavigate('advisor');
             }}
             monetization={monetization}
+            onBeforeOpenLeaflet={consumeTrialOperation}
+            onAfterCloseLeaflet={handleAfterCloseThirdModal}
           />
         )}
 
@@ -466,6 +576,9 @@ export default function App() {
               setSearchQuery(q);
               handleNavigate('catalog');
             }}
+            onBeforeScan={consumeTrialOperation}
+            onBeforeOpenLeaflet={consumeTrialOperation}
+            onAfterCloseLeaflet={handleAfterCloseThirdModal}
           />
         )}
 
@@ -476,13 +589,37 @@ export default function App() {
             catalogDrugs={drugs}
             onClearFocusedDrug={() => setAdvisorDrug(null)}
             onSelectDrug={openDrugDetail}
+            onBeforeCheckInteraction={consumeTrialOperation}
           />
         )}
 
         {route === 'pwa-guide' && <PWABuilderGuideView />}
 
         {route === 'admin' && (
-          <AdminView onCatalogUpdated={() => fetchDrugs(false)} onMonetizationUpdated={fetchMonetization} />
+          <AdminView
+            adminToken={adminToken}
+            adminUsername={adminUsername}
+            onAdminAuthenticated={(token, username) => {
+              setAdminToken(token);
+              setAdminUsername(username);
+              setShowActivationModal(false);
+            }}
+            onAdminLogout={() => {
+              setAdminToken(null);
+              setAdminUsername('');
+            }}
+            currentDeviceId={licenseState.deviceId}
+            usedTrials={licenseState.usedTrials}
+            isActivated={licenseState.isActivated}
+            activationWhatsapp={activationWhatsapp}
+            onActivationWhatsappUpdated={(phone) => {
+              const cleaned = saveStoredActivationWhatsapp(phone);
+              setActivationWhatsapp(cleaned);
+            }}
+            onResetMyDeviceTrial={handleResetMyDeviceTrial}
+            onCatalogUpdated={() => fetchDrugs(false)}
+            onMonetizationUpdated={fetchMonetization}
+          />
         )}
       </main>
 
@@ -1018,6 +1155,17 @@ export default function App() {
           <span className="text-[11px]">المزيد</span>
         </button>
       </nav>
+
+      <ActivationLockModal
+        isOpen={activationModalOpen}
+        isHardLocked={isHardLocked}
+        deviceId={licenseState.deviceId}
+        remainingTrials={remainingTrials}
+        whatsappNumber={activationWhatsapp}
+        onActivated={handleActivated}
+        onClose={isHardLocked ? undefined : () => setShowActivationModal(false)}
+        onOpenAdmin={() => handleNavigate('admin')}
+      />
 
       <OfflineIndicator />
     </div>

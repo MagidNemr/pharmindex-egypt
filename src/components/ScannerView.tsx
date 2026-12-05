@@ -50,6 +50,9 @@ interface ScannerViewProps {
   onSelectDrug: (id: number) => void;
   onSelectHybridDrug: (record: HybridDrugRecord) => void;
   onSearchInCatalog: (query: string) => void;
+  onBeforeScan?: () => boolean;
+  onBeforeOpenLeaflet?: () => boolean;
+  onAfterCloseLeaflet?: () => void;
 }
 
 type ScannerMode = 'package' | 'prescription';
@@ -97,6 +100,9 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
   onSelectDrug,
   onSelectHybridDrug,
   onSearchInCatalog,
+  onBeforeScan,
+  onBeforeOpenLeaflet,
+  onAfterCloseLeaflet,
 }) => {
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const controlsRef = useRef<{ stop: () => void } | null>(null);
@@ -136,12 +142,14 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
   const [pdfNotice, setPdfNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const openLeafletModal = (target: LeafletTargetDrug, autoPrint = false) => {
+    if (onBeforeOpenLeaflet && !onBeforeOpenLeaflet()) return;
     setLeafletAutoPrint(autoPrint);
     setLeafletModalTarget(target);
   };
 
   const handleDownloadPdfForTarget = async (target: LeafletTargetDrug, key: string) => {
     if (downloadingPdfKey) return;
+    if (onBeforeOpenLeaflet && !onBeforeOpenLeaflet()) return;
     setDownloadingPdfKey(key);
     setPdfNotice(null);
     try {
@@ -216,6 +224,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
       setCameraError('المتصفح الحالي لا يدعم البث الحي للكاميرا. يمكنك فتح كاميرا الهاتف أو اختيار صورة من المعرض.');
       return;
     }
+    if (onBeforeScan && !onBeforeScan()) return;
 
     try {
       const reader = new BrowserMultiFormatReader();
@@ -384,6 +393,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
+    if (onBeforeScan && !onBeforeScan()) return;
     await processSelectedImageFile(file);
   };
 
@@ -593,6 +603,8 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                 <form
                   onSubmit={(e) => {
                     e.preventDefault();
+                    if (!manualBarcode.trim()) return;
+                    if (onBeforeScan && !onBeforeScan()) return;
                     lookupBarcodeInDb(manualBarcode);
                   }}
                   className="mt-3 flex gap-2"
@@ -1438,6 +1450,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
         onClose={() => {
           setLeafletModalTarget(null);
           setLeafletAutoPrint(false);
+          onAfterCloseLeaflet?.();
         }}
       />
     </div>

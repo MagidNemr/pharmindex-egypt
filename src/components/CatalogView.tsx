@@ -19,7 +19,6 @@ import {
   Pill,
   Printer,
   RotateCcw,
-  ScanBarcode,
   Search,
   Share2,
   ShieldAlert,
@@ -72,6 +71,9 @@ interface CatalogViewProps {
   onOpenPwaGuide: () => void;
   onResetFilters: () => void;
   monetization: Omit<MonetizationSettings, 'admob_app_id' | 'admob_banner_unit_id' | 'updated_at'>;
+  onBeforeOpenLeaflet?: () => boolean;
+  onAfterCloseLeaflet?: () => void;
+  onBeforeCheckInteraction?: () => boolean;
 }
 
 function getDosageBadgeStyle(form: string): string {
@@ -127,6 +129,9 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
   onOpenPwaGuide,
   onResetFilters,
   monetization,
+  onBeforeOpenLeaflet,
+  onAfterCloseLeaflet,
+  onBeforeCheckInteraction,
 }) => {
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const resultsRef = useRef<HTMLDivElement | null>(null);
@@ -140,12 +145,14 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
   const [pdfNotice, setPdfNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const openLeafletModal = (target: LeafletTargetDrug, autoPrint = false) => {
+    if (onBeforeOpenLeaflet && !onBeforeOpenLeaflet()) return;
     setLeafletAutoPrint(autoPrint);
     setLeafletModalTarget(target);
   };
 
   const handleDownloadPdfForTarget = async (target: LeafletTargetDrug, key: string) => {
     if (downloadingPdfKey) return;
+    if (onBeforeOpenLeaflet && !onBeforeOpenLeaflet()) return;
     setDownloadingPdfKey(key);
     setPdfNotice(null);
     try {
@@ -160,6 +167,16 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
     } finally {
       setDownloadingPdfKey(null);
     }
+  };
+
+  const handleHeroSearchSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!searchQuery.trim()) {
+      searchInputRef.current?.focus();
+      return;
+    }
+    onForceGlobalSearch();
+    resultsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
   const favoriteSet = useMemo(() => new Set(favoriteIds), [favoriteIds]);
@@ -265,28 +282,47 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
             </div>
           </div>
 
-          {/* Crisp Pure-White Elevated Floating Search Bar */}
-          <div className="mt-6 flex flex-col gap-2.5 rounded-2xl bg-white p-2 shadow-[0_20px_50px_-15px_rgba(2,44,34,0.55)] ring-1 ring-white/90 sm:flex-row sm:items-center dark:bg-slate-900 dark:ring-slate-700">
-            <div className="relative flex-1">
-              <Search className="pointer-events-none absolute right-3.5 top-1/2 h-5 w-5 -translate-y-1/2 text-teal-700 dark:text-teal-400" />
-              <input
-                ref={searchInputRef}
-                type="search"
-                value={searchQuery}
-                onChange={(e) => onSearchChange(e.target.value)}
-                placeholder="ابحث باسم الدواء عربي/إنجليزي أو المادة الفعالة (مثال: بانادول، اوجمنتين، Concor)..."
-                aria-label="ابحث عن دواء"
-                className="h-12 w-full rounded-xl bg-transparent pr-11 pl-4 text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none dark:text-white"
-              />
-            </div>
+          {/* Split Hero Search Bar: Elevated [Input + Search Button] + Independent Camera Scan Button */}
+          <div className="mt-6 flex flex-col gap-3 lg:flex-row lg:items-stretch">
+            <form
+              onSubmit={handleHeroSearchSubmit}
+              role="search"
+              aria-label="بحث سريع في فهرس الدواء"
+              className="flex min-w-0 flex-1 items-center gap-2 rounded-2xl bg-white p-1.5 shadow-[0_20px_50px_-15px_rgba(2,44,34,0.55)] ring-1 ring-white/95 sm:p-2 dark:bg-slate-900 dark:ring-slate-700"
+            >
+              <div className="relative min-w-0 flex-1">
+                <Search className="pointer-events-none absolute right-3.5 top-1/2 h-5 w-5 -translate-y-1/2 text-teal-700 dark:text-teal-400" />
+                <input
+                  ref={searchInputRef}
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => onSearchChange(e.target.value)}
+                  placeholder="ابحث باسم الدواء عربي/إنجليزي أو المادة الفعالة (مثال: بانادول، اوجمنتين، Concor)..."
+                  aria-label="ابحث عن دواء"
+                  className="h-11 w-full min-w-0 rounded-xl bg-transparent pr-11 pl-3 text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none sm:h-12 dark:text-white"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={globalSearching}
+                className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-[#042f2e] via-[#064e3b] to-[#0f766e] px-5 text-xs font-extrabold text-white shadow-[0_8px_20px_-4px_rgba(6,78,59,0.5)] transition-all duration-200 hover:-translate-y-0.5 hover:from-[#022c22] hover:to-[#0d9488] hover:shadow-[0_12px_24px_-4px_rgba(6,78,59,0.6)] active:scale-[0.98] disabled:opacity-70 sm:h-12 sm:px-6 sm:text-sm whitespace-nowrap"
+              >
+                {globalSearching ? (
+                  <Loader2 className="h-4 w-4 animate-spin shrink-0" />
+                ) : (
+                  <Search className="h-4 w-4 shrink-0" />
+                )}
+                <span>بحث</span>
+              </button>
+            </form>
 
             <button
               type="button"
               onClick={onOpenScanner}
-              className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-emerald-500 via-emerald-600 to-teal-600 px-5 text-xs font-extrabold text-white shadow-[0_8px_24px_-4px_rgba(16,185,129,0.55)] transition-all duration-200 hover:-translate-y-0.5 hover:from-emerald-400 hover:to-teal-500 hover:shadow-[0_12px_28px_-4px_rgba(16,185,129,0.65)] active:scale-[0.98] whitespace-nowrap shrink-0 sm:text-sm"
+              className="inline-flex h-13 w-full shrink-0 items-center justify-center gap-2.5 rounded-2xl border border-emerald-300/45 bg-gradient-to-l from-emerald-500 via-emerald-600 to-teal-600 px-6 text-xs font-extrabold text-white shadow-[0_14px_30px_-8px_rgba(16,185,129,0.55)] transition-all duration-200 hover:-translate-y-0.5 hover:from-emerald-400 hover:to-teal-500 hover:shadow-[0_18px_34px_-6px_rgba(16,185,129,0.68)] active:scale-[0.98] lg:h-auto lg:w-auto sm:text-sm whitespace-nowrap"
             >
-              <Camera className="h-4 w-4 shrink-0" />
-              <ScanBarcode className="h-4 w-4 shrink-0" />
+              <Camera className="h-5 w-5 shrink-0" />
               <span>مسح عبوة أو روشتة</span>
             </button>
           </div>
@@ -455,7 +491,11 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
       </section>
 
       {/* Interactive 2-or-3 Drug Interaction Checker */}
-      <DrugInteractionChecker catalogDrugs={drugs} compact />
+      <DrugInteractionChecker
+        catalogDrugs={drugs}
+        compact
+        onBeforeCheck={onBeforeCheckInteraction}
+      />
 
       {/* Filter Bar */}
       <section
@@ -1259,6 +1299,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
         onClose={() => {
           setLeafletModalTarget(null);
           setLeafletAutoPrint(false);
+          onAfterCloseLeaflet?.();
         }}
       />
     </div>

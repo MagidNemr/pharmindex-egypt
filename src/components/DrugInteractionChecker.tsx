@@ -19,12 +19,14 @@ interface DrugInteractionCheckerProps {
   catalogDrugs: Drug[];
   initialDrugA?: string;
   compact?: boolean;
+  onBeforeCheck?: () => boolean;
 }
 
 export const DrugInteractionChecker: React.FC<DrugInteractionCheckerProps> = ({
   catalogDrugs,
   initialDrugA,
   compact = false,
+  onBeforeCheck,
 }) => {
   const datalistId = useId();
   const [drugA, setDrugA] = useState(initialDrugA || 'Panadol Extra');
@@ -65,6 +67,7 @@ export const DrugInteractionChecker: React.FC<DrugInteractionCheckerProps> = ({
   const handleCheck = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!canSubmit) return;
+    if (onBeforeCheck && !onBeforeCheck()) return;
 
     setChecking(true);
     setError(null);

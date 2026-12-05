@@ -238,3 +238,8 @@ export interface PillReminder {
   enabled: boolean;
 }
 
+export interface LicenseSettings {
+  activation_whatsapp: string;
+  updated_at: string;
+}
+

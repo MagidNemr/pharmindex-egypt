@@ -2,7 +2,9 @@ import React, { useEffect, useState } from 'react';
 import {
   Archive,
   Camera,
+  Check,
   CheckCircle2,
+  Copy,
   Database,
   DollarSign,
   Download,
@@ -10,13 +12,16 @@ import {
   FileUp,
   GitBranch,
   ImagePlus,
+  KeyRound,
   Loader2,
   Lock,
   LogOut,
+  MessageCircle,
   Plus,
   RefreshCw,
   RotateCcw,
   ShieldCheck,
+  Smartphone,
   Trash2,
   UploadCloud,
   X,
@@ -30,10 +35,26 @@ import type {
   GitHubSyncSettings,
   MonetizationSettings,
 } from '../types.ts';
+import {
+  MAX_FREE_TRIALS,
+  formatWhatsappInternational,
+  generateActivationKeyForDevice,
+  normalizeDeviceId,
+} from '../utils/licensing.ts';
 import { fetchApiJson, StaticHostUnavailableError } from '../utils/safeApiFetch.ts';
 import { DrugVisual, isCustomDrugImageUrl } from './DrugVisual.tsx';
 
 interface AdminViewProps {
+  adminToken: string | null;
+  adminUsername: string;
+  onAdminAuthenticated: (token: string, username: string) => void;
+  onAdminLogout: () => void;
+  currentDeviceId: string;
+  usedTrials: number;
+  isActivated: boolean;
+  activationWhatsapp: string;
+  onActivationWhatsappUpdated: (phone: string) => void;
+  onResetMyDeviceTrial: () => void;
   onCatalogUpdated: () => void;
   onMonetizationUpdated: () => void;
 }
@@ -64,10 +85,23 @@ const EMPTY_FORM: DrugFormPayload = {
   is_verified: 1,
 };
 
-export const AdminView: React.FC<AdminViewProps> = ({ onCatalogUpdated, onMonetizationUpdated }) => {
+export const AdminView: React.FC<AdminViewProps> = ({
+  adminToken,
+  adminUsername,
+  onAdminAuthenticated,
+  onAdminLogout,
+  currentDeviceId,
+  usedTrials,
+  isActivated,
+  activationWhatsapp,
+  onActivationWhatsappUpdated,
+  onResetMyDeviceTrial,
+  onCatalogUpdated,
+  onMonetizationUpdated,
+}) => {
   const [authStatus, setAuthStatus] = useState<AdminAuthStatus | null>(null);
-  const [token, setToken] = useState<string | null>(null);
-  const [adminUser, setAdminUser] = useState<string>('');
+  const token = adminToken;
+  const adminUser = adminUsername;
   const [authLoading, setAuthLoading] = useState(true);
   const [authError, setAuthError] = useState<string | null>(null);
 
@@ -75,7 +109,13 @@ export const AdminView: React.FC<AdminViewProps> = ({ onCatalogUpdated, onMoneti
   const [passwordInput, setPasswordInput] = useState('');
   const [authSubmitting, setAuthSubmitting] = useState(false);
 
-  const [activeTab, setActiveTab] = useState<'drugs' | 'import' | 'monetization'>('drugs');
+  const [activeTab, setActiveTab] = useState<'drugs' | 'import' | 'monetization' | 'licensing'>('drugs');
+  const [clientDeviceInput, setClientDeviceInput] = useState('');
+  const [generatedClientKey, setGeneratedClientKey] = useState('');
+  const [copiedGeneratedKey, setCopiedGeneratedKey] = useState(false);
+  const [copiedDeliveryMsg, setCopiedDeliveryMsg] = useState(false);
+  const [whatsappInput, setWhatsappInput] = useState(activationWhatsapp);
+  const [savingWhatsapp, setSavingWhatsapp] = useState(false);
   const [stats, setStats] = useState<AdminStats | null>(null);
   const [drugs, setDrugs] = useState<Drug[]>([]);
   const [filterText, setFilterText] = useState('');
@@ -122,6 +162,10 @@ export const AdminView: React.FC<AdminViewProps> = ({ onCatalogUpdated, onMoneti
   const [isStaticHost, setIsStaticHost] = useState(false);
 
   useEffect(() => {
+    setWhatsappInput(activationWhatsapp);
+  }, [activationWhatsapp]);
+
+  useEffect(() => {
     fetchApiJson<AdminAuthStatus>('/api/admin/auth-status')
       .then((data) => {
         setAuthStatus(data);
@@ -141,20 +185,28 @@ export const AdminView: React.FC<AdminViewProps> = ({ onCatalogUpdated, onMoneti
     setDataLoading(true);
     try {
       const headers = { Authorization: `Bearer ${bearerToken}` };
-      const [statsRes, drugsRes, monRes, ghRes] = await Promise.all([
+      const [statsRes, drugsRes, monRes, ghRes, licRes] = await Promise.all([
         fetch('/api/admin/stats', { headers }),
         fetch('/api/drugs'),
         fetch('/api/admin/monetization', { headers }),
         fetch('/api/admin/github-sync', { headers }),
+        fetch('/api/license/config'),
       ]);
       if (statsRes.status === 401 || monRes.status === 401 || ghRes.status === 401) {
-        setToken(null);
+        onAdminLogout();
         return;
       }
       const statsData = (await statsRes.json()) as AdminStats;
       const drugsData = (await drugsRes.json()) as { drugs: Drug[] };
       const monData = (await monRes.json()) as MonetizationSettings;
       const ghData = (await ghRes.json()) as GitHubSyncSettings;
+      if (licRes.ok) {
+        const licData = (await licRes.json()) as { activation_whatsapp?: string };
+        if (licData.activation_whatsapp) {
+          setWhatsappInput(licData.activation_whatsapp);
+          onActivationWhatsappUpdated(licData.activation_whatsapp);
+        }
+      }
       setStats(statsData);
       setDrugs(drugsData.drugs || []);
       setMonetization(monData);
@@ -165,6 +217,13 @@ export const AdminView: React.FC<AdminViewProps> = ({ onCatalogUpdated, onMoneti
       setDataLoading(false);
     }
   };
+
+  useEffect(() => {
+    if (token) {
+      loadAdminData(token);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [token]);
 
   const handleClaim = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -178,8 +237,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onCatalogUpdated, onMoneti
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'فشل إنشاء حساب الإدارة.');
-      setToken(data.token);
-      setAdminUser(data.username);
+      onAdminAuthenticated(data.token, data.username);
       setPasswordInput('');
       setAuthStatus({ claimed: true, envConfigured: false, username: data.username });
       await loadAdminData(data.token);
@@ -202,14 +260,54 @@ export const AdminView: React.FC<AdminViewProps> = ({ onCatalogUpdated, onMoneti
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || 'بيانات الدخول غير صحيحة.');
-      setToken(data.token);
-      setAdminUser(data.username);
+      onAdminAuthenticated(data.token, data.username);
       setPasswordInput('');
       await loadAdminData(data.token);
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'فشل تسجيل الدخول.');
     } finally {
       setAuthSubmitting(false);
+    }
+  };
+
+  const handleGenerateClientKey = (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = normalizeDeviceId(clientDeviceInput);
+    if (!clean || clean.length < 4) {
+      setFeedback({ type: 'err', text: 'يرجى إدخال كود جهاز العميل بشكل صحيح (مثال: NMR-4829A).' });
+      return;
+    }
+    const key = generateActivationKeyForDevice(clean);
+    setClientDeviceInput(clean);
+    setGeneratedClientKey(key);
+    setCopiedGeneratedKey(false);
+    setCopiedDeliveryMsg(false);
+    setFeedback({ type: 'ok', text: `تم توليد مفتاح التفعيل المرتبط بكود الجهاز ${clean} بنجاح.` });
+  };
+
+  const handleSaveActivationWhatsapp = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!token) return;
+    setSavingWhatsapp(true);
+    setFeedback(null);
+    try {
+      const res = await fetch('/api/admin/license/config', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        body: JSON.stringify({ activation_whatsapp: whatsappInput }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'تعذر حفظ رقم واتساب التفعيل.');
+      onActivationWhatsappUpdated(data.activation_whatsapp);
+      setWhatsappInput(data.activation_whatsapp);
+      setFeedback({ type: 'ok', text: `تم تحديث رقم واتساب التفعيل إلى ${data.activation_whatsapp} بنجاح.` });
+    } catch (err) {
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'تعذر حفظ رقم الواتساب.' });
+    } finally {
+      setSavingWhatsapp(false);
     }
   };
 
@@ -736,7 +834,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onCatalogUpdated, onMoneti
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          <div className="flex items-center gap-1 rounded-xl bg-slate-100 p-1 dark:bg-slate-800">
+          <div className="flex flex-wrap items-center gap-1 rounded-xl bg-slate-100 p-1 dark:bg-slate-800">
             <button
               type="button"
               onClick={() => setActiveTab('drugs')}
@@ -747,6 +845,18 @@ export const AdminView: React.FC<AdminViewProps> = ({ onCatalogUpdated, onMoneti
               }`}
             >
               إدارة الأدوية
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('licensing')}
+              className={`inline-flex items-center gap-1 rounded-lg px-3.5 py-2 text-xs font-semibold transition-colors ${
+                activeTab === 'licensing'
+                  ? 'bg-white text-teal-800 shadow-xs dark:bg-slate-900 dark:text-teal-300'
+                  : 'text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              <KeyRound className="h-3.5 w-3.5" />
+              <span>التفعيل والتراخيص</span>
             </button>
             <button
               type="button"
@@ -785,7 +895,7 @@ export const AdminView: React.FC<AdminViewProps> = ({ onCatalogUpdated, onMoneti
           <button
             type="button"
             onClick={() => {
-              setToken(null);
+              onAdminLogout();
               setPasswordInput('');
             }}
             className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-200"
@@ -1466,6 +1576,217 @@ export const AdminView: React.FC<AdminViewProps> = ({ onCatalogUpdated, onMoneti
               </button>
             </div>
           </form>
+        </div>
+      ) : activeTab === 'licensing' ? (
+        /* Device Licensing, Key Generator, Trial Reset & Activation WhatsApp Number */
+        <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          {/* Card 1: Generate Device-Bound Activation Key for a Client */}
+          <form
+            onSubmit={handleGenerateClientKey}
+            className="space-y-5 rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900"
+          >
+            <div className="flex items-start gap-3">
+              <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-teal-700 dark:bg-teal-950 dark:text-teal-300">
+                <KeyRound className="h-5 w-5" />
+              </div>
+              <div>
+                <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
+                  توليد مفتاح تفعيل لعميل
+                </h2>
+                <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                  أدخل كود الجهاز (Device ID) الذي أرسله العميل عبر واتساب لتوليد مفتاح تفعيل مشفّر لا يعمل إلا على جهازه فقط.
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  كود جهاز العميل (Device ID)
+                </label>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setClientDeviceInput(currentDeviceId);
+                    setGeneratedClientKey('');
+                  }}
+                  className="text-[11px] font-bold text-teal-700 hover:underline dark:text-teal-400"
+                >
+                  استخدام كود هذا الجهاز ({currentDeviceId})
+                </button>
+              </div>
+              <input
+                type="text"
+                dir="ltr"
+                value={clientDeviceInput}
+                onChange={(e) => {
+                  setClientDeviceInput(e.target.value.toUpperCase());
+                  setGeneratedClientKey('');
+                }}
+                placeholder="NMR-4829A"
+                className="font-mono-num h-12 w-full rounded-xl border border-slate-300 bg-slate-50 px-4 text-center text-base font-bold tracking-wider text-slate-900 focus:border-teal-700 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+              />
+            </div>
+
+            <button
+              type="submit"
+              className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-[#022c22] via-teal-800 to-emerald-700 px-5 text-xs font-extrabold text-white shadow-sm transition-all hover:from-[#042f2e] hover:to-emerald-600"
+            >
+              <KeyRound className="h-4 w-4" />
+              <span>توليد مفتاح التفعيل</span>
+            </button>
+
+            {generatedClientKey && (
+              <div className="space-y-3 rounded-2xl border border-emerald-200 bg-emerald-50/80 p-4 dark:border-emerald-800 dark:bg-emerald-950/40">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <p className="text-[11px] font-bold text-emerald-800 dark:text-emerald-300">
+                      مفتاح التفعيل الصادر للجهاز ({clientDeviceInput}):
+                    </p>
+                    <p
+                      dir="ltr"
+                      className="font-mono-num mt-1 text-xl font-extrabold tracking-widest text-slate-900 dark:text-white"
+                    >
+                      {generatedClientKey}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      if (navigator.clipboard?.writeText) {
+                        await navigator.clipboard.writeText(generatedClientKey);
+                        setCopiedGeneratedKey(true);
+                        setTimeout(() => setCopiedGeneratedKey(false), 2200);
+                      }
+                    }}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-emerald-300 bg-white px-3 text-xs font-bold text-emerald-900 hover:bg-emerald-100 dark:border-emerald-700 dark:bg-slate-900 dark:text-emerald-200"
+                  >
+                    {copiedGeneratedKey ? <Check className="h-3.5 w-3.5 text-emerald-600" /> : <Copy className="h-3.5 w-3.5" />}
+                    <span>{copiedGeneratedKey ? 'تم النسخ' : 'نسخ المفتاح'}</span>
+                  </button>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const deliveryMsg = `تم تفعيل تطبيق «فهرس الدواء المصري» لجهازك (${clientDeviceInput}).\nمفتاح التفعيل الخاص بك هو: ${generatedClientKey}`;
+                    if (navigator.clipboard?.writeText) {
+                      await navigator.clipboard.writeText(deliveryMsg);
+                      setCopiedDeliveryMsg(true);
+                      setTimeout(() => setCopiedDeliveryMsg(false), 2200);
+                    }
+                  }}
+                  className="inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-white/80 text-xs font-semibold text-emerald-800 hover:bg-white dark:border-emerald-800 dark:bg-slate-900/80 dark:text-emerald-300"
+                >
+                  {copiedDeliveryMsg ? <Check className="h-3.5 w-3.5" /> : <MessageCircle className="h-3.5 w-3.5" />}
+                  <span>{copiedDeliveryMsg ? 'تم نسخ رسالة التسليم للعميل!' : 'نسخ رسالة الرد للعميل على واتساب'}</span>
+                </button>
+              </div>
+            )}
+          </form>
+
+          {/* Card 2: Trial Reset Testing Tool + Editable Activation WhatsApp Number */}
+          <div className="space-y-6">
+            {/* Local Trial Reset Card */}
+            <div className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
+              <div className="flex items-start gap-3">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-700 dark:bg-amber-950 dark:text-amber-300">
+                  <Smartphone className="h-5 w-5" />
+                </div>
+                <div>
+                  <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
+                    إعادة ضبط عداد التجربة على جهازي
+                  </h2>
+                  <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                    استخدم هذه الأداة لاختبار دورة التجربة المجانية (3 محاولات) وقفل التفعيل على متصفحك الحالي وإعادة العداد إلى الصفر.
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-3 gap-2.5 rounded-xl border border-slate-200 bg-slate-50 p-3.5 text-center text-xs dark:border-slate-800 dark:bg-slate-950">
+                <div>
+                  <p className="text-[11px] text-slate-500">كود جهازك</p>
+                  <p className="font-mono-num mt-0.5 font-bold text-slate-900 dark:text-white" dir="ltr">
+                    {currentDeviceId}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[11px] text-slate-500">المستخدم / الحد</p>
+                  <p className="font-mono-num mt-0.5 font-bold text-teal-700 dark:text-teal-300" dir="ltr">
+                    {usedTrials} / {MAX_FREE_TRIALS}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-[11px] text-slate-500">حالة الترخيص</p>
+                  <p className="mt-0.5 font-bold text-slate-900 dark:text-white">
+                    {isActivated ? 'مفعّل' : 'تجريبي'}
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  onResetMyDeviceTrial();
+                  setFeedback({
+                    type: 'ok',
+                    text: 'تمت إعادة ضبط عداد التجربة على جهازك (3/3 محاولات مجانية) وإلغاء التفعيل المحلي للاختبار.',
+                  });
+                }}
+                className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-5 text-xs font-extrabold text-amber-950 transition-colors hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-200 dark:hover:bg-amber-950"
+              >
+                <RotateCcw className="h-4 w-4" />
+                <span>إعادة ضبط عداد التجربة على جهازي</span>
+              </button>
+            </div>
+
+            {/* Editable Activation WhatsApp Number */}
+            <form
+              onSubmit={handleSaveActivationWhatsapp}
+              className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900"
+            >
+              <div className="flex items-start gap-3">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300">
+                  <MessageCircle className="h-5 w-5" />
+                </div>
+                <div>
+                  <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
+                    رقم واتساب التفعيل
+                  </h2>
+                  <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                    الرقم الذي يفتح عند ضغط المستخدم على «طلب التفعيل عبر واتساب». الرقم الحالي دولياً:{' '}
+                    <strong className="font-mono-num text-emerald-700 dark:text-emerald-400" dir="ltr">
+                      {formatWhatsappInternational(whatsappInput).displayPlus}
+                    </strong>
+                  </p>
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  رقم الواتساب (مثال: 01283450627 أو +201283450627)
+                </label>
+                <input
+                  type="tel"
+                  dir="ltr"
+                  required
+                  value={whatsappInput}
+                  onChange={(e) => setWhatsappInput(e.target.value)}
+                  placeholder="01283450627"
+                  className="font-mono-num h-11 w-full rounded-xl border border-slate-300 bg-slate-50 px-4 text-sm font-bold text-slate-900 focus:border-teal-700 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                />
+              </div>
+
+              <button
+                type="submit"
+                disabled={savingWhatsapp}
+                className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 text-xs font-extrabold text-white hover:bg-emerald-700 disabled:opacity-60"
+              >
+                {savingWhatsapp && <Loader2 className="h-4 w-4 animate-spin" />}
+                <span>حفظ رقم واتساب التفعيل</span>
+              </button>
+            </form>
+          </div>
         </div>
       ) : (
         /* Monetization Settings Tab */
