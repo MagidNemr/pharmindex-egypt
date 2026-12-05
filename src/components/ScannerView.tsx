@@ -7,6 +7,7 @@ import {
   BookOpenCheck,
   Camera,
   ExternalLink,
+  FileDown,
   FileText,
   FlaskConical,
   ImageUp,
@@ -34,6 +35,7 @@ import type {
 import { isClientGeminiConfigured } from '../utils/clientGemini.ts';
 import { strictActiveIngredientsMatch, strictDrugStrengthCompatible } from '../utils/ingredientMatcher.ts';
 import { prewarmLeafletFromOcr } from '../utils/leafletCache.ts';
+import { downloadDrugLeafletPdf } from '../utils/leafletPdf.ts';
 import { fetchApiJson, StaticHostUnavailableError } from '../utils/safeApiFetch.ts';
 import { buildWhatsAppPharmacyInquiryUrl } from '../utils/shareDrug.ts';
 import {
@@ -130,10 +132,21 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
   // Full Internal Package Insert Modal
   const [leafletModalTarget, setLeafletModalTarget] = useState<LeafletTargetDrug | null>(null);
   const [leafletAutoPrint, setLeafletAutoPrint] = useState(false);
+  const [downloadingPdfKey, setDownloadingPdfKey] = useState<string | null>(null);
 
   const openLeafletModal = (target: LeafletTargetDrug, autoPrint = false) => {
     setLeafletAutoPrint(autoPrint);
     setLeafletModalTarget(target);
+  };
+
+  const handleDownloadPdfForTarget = async (target: LeafletTargetDrug, key: string) => {
+    if (downloadingPdfKey) return;
+    setDownloadingPdfKey(key);
+    try {
+      await downloadDrugLeafletPdf(target);
+    } finally {
+      setDownloadingPdfKey(null);
+    }
   };
 
   const stopCamera = () => {
@@ -627,10 +640,23 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                               <button
                                 type="button"
                                 onClick={() => openLeafletModal(toLeafletTarget(m), true)}
-                                className="inline-flex h-9 items-center justify-center gap-1 rounded-lg border border-teal-300 bg-teal-50 px-2.5 text-xs font-bold text-teal-900 hover:bg-teal-100 dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-200 whitespace-nowrap shrink-0"
+                                className="inline-flex h-9 items-center justify-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 text-xs font-bold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 whitespace-nowrap shrink-0"
                               >
                                 <Printer className="h-3.5 w-3.5 shrink-0" />
-                                <span>طباعة / حفظ النشرة PDF</span>
+                                <span>طباعة النشرة</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleDownloadPdfForTarget(toLeafletTarget(m), `barcode-${m.id}`)}
+                                disabled={downloadingPdfKey === `barcode-${m.id}`}
+                                className="inline-flex h-9 items-center justify-center gap-1 rounded-lg border border-teal-300 bg-teal-50 px-2.5 text-xs font-bold text-teal-900 hover:bg-teal-100 dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-200 whitespace-nowrap shrink-0 disabled:opacity-60"
+                              >
+                                {downloadingPdfKey === `barcode-${m.id}` ? (
+                                  <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                                ) : (
+                                  <FileDown className="h-3.5 w-3.5 shrink-0" />
+                                )}
+                                <span>حفظ النشرة PDF</span>
                               </button>
                               <a
                                 href={buildWhatsAppPharmacyInquiryUrl(m.trade_name_ar || m.trade_name_en, m.strength)}
@@ -836,10 +862,23 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                   <button
                     type="button"
                     onClick={() => openLeafletModal(scannedOcrLeafletTarget, true)}
-                    className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-2xl border border-teal-200 bg-teal-50/90 px-4 py-2.5 text-xs font-bold text-teal-900 shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:border-teal-400 hover:bg-teal-100 active:scale-[0.98] dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-200 dark:hover:bg-teal-950 whitespace-nowrap shrink-0 sm:text-sm"
+                    className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-2xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-bold text-slate-800 shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:bg-slate-50 active:scale-[0.98] dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 whitespace-nowrap shrink-0 sm:text-sm"
                   >
                     <Printer className="h-4 w-4 shrink-0" />
-                    <span>طباعة / حفظ النشرة PDF</span>
+                    <span>طباعة النشرة</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDownloadPdfForTarget(scannedOcrLeafletTarget, 'ocr-main')}
+                    disabled={downloadingPdfKey === 'ocr-main'}
+                    className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-2xl border border-teal-200 bg-teal-50/90 px-4 py-2.5 text-xs font-bold text-teal-900 shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:border-teal-400 hover:bg-teal-100 active:scale-[0.98] dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-200 dark:hover:bg-teal-950 whitespace-nowrap shrink-0 sm:text-sm disabled:opacity-60"
+                  >
+                    {downloadingPdfKey === 'ocr-main' ? (
+                      <Loader2 className="h-4 w-4 animate-spin shrink-0" />
+                    ) : (
+                      <FileDown className="h-4 w-4 shrink-0" />
+                    )}
+                    <span>حفظ النشرة PDF</span>
                   </button>
                   <a
                     href={buildWhatsAppPharmacyInquiryUrl(
@@ -1034,10 +1073,23 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                         <button
                           type="button"
                           onClick={() => openLeafletModal(toLeafletTarget(drug), true)}
-                          className="inline-flex min-h-[38px] items-center justify-center gap-1 rounded-lg border border-teal-300 bg-teal-50 px-3 text-xs font-bold text-teal-900 transition-colors hover:bg-teal-100 dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-200 whitespace-nowrap shrink-0"
+                          className="inline-flex min-h-[38px] items-center justify-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-xs font-bold text-slate-800 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 whitespace-nowrap shrink-0"
                         >
                           <Printer className="h-3.5 w-3.5 shrink-0" />
-                          <span>طباعة / حفظ النشرة PDF</span>
+                          <span>طباعة النشرة</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadPdfForTarget(toLeafletTarget(drug), `ocr-match-${drug.id}`)}
+                          disabled={downloadingPdfKey === `ocr-match-${drug.id}`}
+                          className="inline-flex min-h-[38px] items-center justify-center gap-1 rounded-lg border border-teal-300 bg-teal-50 px-3 text-xs font-bold text-teal-900 transition-colors hover:bg-teal-100 dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-200 whitespace-nowrap shrink-0 disabled:opacity-60"
+                        >
+                          {downloadingPdfKey === `ocr-match-${drug.id}` ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                          ) : (
+                            <FileDown className="h-3.5 w-3.5 shrink-0" />
+                          )}
+                          <span>حفظ النشرة PDF</span>
                         </button>
                         <a
                           href={buildWhatsAppPharmacyInquiryUrl(drug.trade_name_ar || drug.trade_name_en, drug.strength)}
@@ -1202,10 +1254,23 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                       <button
                         type="button"
                         onClick={() => openLeafletModal(rxLeafletTarget, true)}
-                        className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50/90 px-4 py-2 text-xs font-bold text-teal-900 transition-colors hover:border-teal-400 hover:bg-teal-100 dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-200 whitespace-nowrap shrink-0"
+                        className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2 text-xs font-bold text-slate-800 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 whitespace-nowrap shrink-0"
                       >
                         <Printer className="h-4 w-4 shrink-0" />
-                        <span>طباعة / حفظ النشرة PDF</span>
+                        <span>طباعة النشرة</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDownloadPdfForTarget(rxLeafletTarget, `rx-main-${index}`)}
+                        disabled={downloadingPdfKey === `rx-main-${index}`}
+                        className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50/90 px-4 py-2 text-xs font-bold text-teal-900 transition-colors hover:border-teal-400 hover:bg-teal-100 dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-200 whitespace-nowrap shrink-0 disabled:opacity-60"
+                      >
+                        {downloadingPdfKey === `rx-main-${index}` ? (
+                          <Loader2 className="h-4 w-4 animate-spin shrink-0" />
+                        ) : (
+                          <FileDown className="h-4 w-4 shrink-0" />
+                        )}
+                        <span>حفظ النشرة PDF</span>
                       </button>
                       <a
                         href={buildWhatsAppPharmacyInquiryUrl(
@@ -1267,10 +1332,23 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => openLeafletModal(toLeafletTarget(local), true)}
-                                  className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-teal-300 bg-teal-50 px-2.5 text-[11px] font-bold text-teal-900 hover:bg-teal-100 dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-200 whitespace-nowrap shrink-0"
+                                  className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 text-[11px] font-bold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 whitespace-nowrap shrink-0"
                                 >
                                   <Printer className="h-3.5 w-3.5 shrink-0" />
-                                  <span>طباعة / حفظ النشرة PDF</span>
+                                  <span>طباعة النشرة</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDownloadPdfForTarget(toLeafletTarget(local), `rx-local-${index}-${local.id}`)}
+                                  disabled={downloadingPdfKey === `rx-local-${index}-${local.id}`}
+                                  className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-teal-300 bg-teal-50 px-2.5 text-[11px] font-bold text-teal-900 hover:bg-teal-100 dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-200 whitespace-nowrap shrink-0 disabled:opacity-60"
+                                >
+                                  {downloadingPdfKey === `rx-local-${index}-${local.id}` ? (
+                                    <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                                  ) : (
+                                    <FileDown className="h-3.5 w-3.5 shrink-0" />
+                                  )}
+                                  <span>حفظ النشرة PDF</span>
                                 </button>
                                 <a
                                   href={buildWhatsAppPharmacyInquiryUrl(

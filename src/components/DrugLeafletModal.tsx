@@ -7,6 +7,7 @@ import {
   BookOpen,
   Check,
   Copy,
+  FileDown,
   FlaskConical,
   Layers,
   Loader2,
@@ -24,6 +25,7 @@ import {
   getCachedLeaflet,
   isCompletePackageInsert,
 } from '../utils/leafletCache.ts';
+import { downloadDrugLeafletPdf } from '../utils/leafletPdf.ts';
 import { buildLeafletShareText, buildWhatsAppLeafletShareUrl } from '../utils/shareDrug.ts';
 
 export interface LeafletTargetDrug {
@@ -84,6 +86,8 @@ export const DrugLeafletModal: React.FC<DrugLeafletModalProps> = ({
   const [error, setError] = useState<string | null>(null);
   const [fromCache, setFromCache] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
+  const [pdfFeedback, setPdfFeedback] = useState<string | null>(null);
   const autoPrintedForOpenRef = useRef(false);
 
   const drugIdentity = drug
@@ -110,6 +114,7 @@ export const DrugLeafletModal: React.FC<DrugLeafletModalProps> = ({
     autoPrintedForOpenRef.current = false;
     setError(null);
     setCopied(false);
+    setPdfFeedback(null);
 
     const cached = getCachedLeaflet({
       trade_name_en: drug.trade_name_en,
@@ -234,7 +239,7 @@ export const DrugLeafletModal: React.FC<DrugLeafletModalProps> = ({
     };
   }, [drug, generatedLeaflet]);
 
-  const handlePrintPdf = useCallback(() => {
+  const handlePrint = useCallback(() => {
     document.body.classList.add('printing-leaflet-modal');
     const cleanup = () => {
       document.body.classList.remove('printing-leaflet-modal');
@@ -245,16 +250,32 @@ export const DrugLeafletModal: React.FC<DrugLeafletModalProps> = ({
     setTimeout(cleanup, 1200);
   }, []);
 
+  const handleDownloadPdf = useCallback(async () => {
+    if (!drug || downloadingPdf) return;
+    setDownloadingPdf(true);
+    setPdfFeedback(null);
+    setError(null);
+    try {
+      const savedName = await downloadDrugLeafletPdf(drug, generatedLeaflet);
+      setPdfFeedback(`تم تنزيل ${savedName}`);
+      setTimeout(() => setPdfFeedback(null), 3500);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'تعذر تصدير النشرة بصيغة PDF حالياً.');
+    } finally {
+      setDownloadingPdf(false);
+    }
+  }, [drug, generatedLeaflet, downloadingPdf]);
+
   useEffect(() => {
     if (!isOpen || !autoPrint || loading || !generatedLeaflet || autoPrintedForOpenRef.current) {
       return;
     }
     autoPrintedForOpenRef.current = true;
     const timer = setTimeout(() => {
-      handlePrintPdf();
+      handlePrint();
     }, 180);
     return () => clearTimeout(timer);
-  }, [isOpen, autoPrint, loading, generatedLeaflet, handlePrintPdf]);
+  }, [isOpen, autoPrint, loading, generatedLeaflet, handlePrint]);
 
   const handleShareNativeOrCopy = async () => {
     if (!drug || !merged) return;
@@ -438,17 +459,31 @@ export const DrugLeafletModal: React.FC<DrugLeafletModalProps> = ({
             </button>
           </div>
 
-          {/* Modal Toolbar: Print PDF, Share, Copy, Cache indicator */}
+          {/* Modal Toolbar: Print, Download PDF, Share, Copy, Cache indicator */}
           <div className="no-print flex flex-wrap items-center justify-between gap-2.5 border-t border-slate-200/80 pt-3 dark:border-slate-800">
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                onClick={handlePrintPdf}
+                onClick={handlePrint}
                 disabled={loading && !generatedLeaflet}
                 className="inline-flex h-10 items-center gap-2 rounded-xl bg-slate-900 px-4 text-xs font-bold text-white transition-colors hover:bg-slate-800 disabled:opacity-50 whitespace-nowrap shrink-0 dark:bg-white dark:text-slate-900 dark:hover:bg-slate-200"
               >
-                <Printer className="h-4 w-4" />
-                <span>طباعة / حفظ النشرة PDF</span>
+                <Printer className="h-4 w-4 shrink-0" />
+                <span>طباعة النشرة</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleDownloadPdf}
+                disabled={(loading && !generatedLeaflet) || downloadingPdf}
+                className="inline-flex h-10 items-center gap-2 rounded-xl bg-teal-700 px-4 text-xs font-bold text-white transition-colors hover:bg-teal-800 disabled:opacity-50 whitespace-nowrap shrink-0"
+              >
+                {downloadingPdf ? (
+                  <Loader2 className="h-4 w-4 animate-spin shrink-0" />
+                ) : (
+                  <FileDown className="h-4 w-4 shrink-0" />
+                )}
+                <span>{downloadingPdf ? 'جاري حفظ PDF...' : 'حفظ النشرة PDF'}</span>
               </button>
 
               <button
@@ -472,11 +507,16 @@ export const DrugLeafletModal: React.FC<DrugLeafletModalProps> = ({
               </a>
             </div>
 
-            {!loading && generatedLeaflet && (
+            {pdfFeedback ? (
+              <span className="inline-flex items-center gap-1 text-[11px] font-bold text-emerald-700 dark:text-emerald-400">
+                <Check className="h-3.5 w-3.5" />
+                <span>{pdfFeedback}</span>
+              </span>
+            ) : !loading && generatedLeaflet ? (
               <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
                 {fromCache ? 'محفوظة في الذاكرة للعرض الفوري' : 'مُحدّثة ومحفوظة في الذاكرة'}
               </span>
-            )}
+            ) : null}
           </div>
         </div>
 

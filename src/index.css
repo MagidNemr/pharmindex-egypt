@@ -26,7 +26,26 @@
 }
 
 @media print {
-  header, footer, nav, .no-print {
+  @page {
+    size: A4 portrait;
+    margin: 12mm;
+  }
+  html,
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  header,
+  footer,
+  nav,
+  aside,
+  .no-print {
+    display: none !important;
+  }
+  body:not(.printing-leaflet-modal) [role="dialog"],
+  body:not(.printing-leaflet-modal) [role="alertdialog"] {
     display: none !important;
   }
   body.printing-leaflet-modal > #root {
@@ -44,13 +63,20 @@
     box-shadow: none !important;
     width: 100% !important;
     max-width: 100% !important;
+    background: #ffffff !important;
+    color: #0f172a !important;
   }
   body.printing-leaflet-modal .leaflet-modal-scroll {
     overflow: visible !important;
     max-height: none !important;
   }
-  body {
-    background: #ffffff !important;
-    color: #000000 !important;
+  section,
+  article {
+    break-inside: auto;
+    box-shadow: none !important;
+  }
+  .print-break-avoid {
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
 }

@@ -10,9 +10,11 @@ import {
   Building2,
   Camera,
   Clock,
+  FileDown,
   FileText,
   Globe,
   Heart,
+  Loader2,
   MapPin,
   Pill,
   Printer,
@@ -26,6 +28,7 @@ import {
   X,
 } from 'lucide-react';
 import type { Drug, HybridDrugRecord, MonetizationSettings, PillReminder } from '../types.ts';
+import { downloadDrugLeafletPdf } from '../utils/leafletPdf.ts';
 import { formatRemainingAr } from '../utils/pillReminder.ts';
 import { buildWhatsAppDrugShareUrl } from '../utils/shareDrug.ts';
 import { AdSlot } from './AdSlot.tsx';
@@ -133,10 +136,21 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
   const [altSearchTerm, setAltSearchTerm] = useState('');
   const [leafletModalTarget, setLeafletModalTarget] = useState<LeafletTargetDrug | null>(null);
   const [leafletAutoPrint, setLeafletAutoPrint] = useState(false);
+  const [downloadingPdfKey, setDownloadingPdfKey] = useState<string | null>(null);
 
   const openLeafletModal = (target: LeafletTargetDrug, autoPrint = false) => {
     setLeafletAutoPrint(autoPrint);
     setLeafletModalTarget(target);
+  };
+
+  const handleDownloadPdfForTarget = async (target: LeafletTargetDrug, key: string) => {
+    if (downloadingPdfKey) return;
+    setDownloadingPdfKey(key);
+    try {
+      await downloadDrugLeafletPdf(target);
+    } finally {
+      setDownloadingPdfKey(null);
+    }
   };
 
   const favoriteSet = useMemo(() => new Set(favoriteIds), [favoriteIds]);
@@ -579,10 +593,23 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                   <button
                     type="button"
                     onClick={() => openLeafletModal(toLeafletTarget(item), true)}
-                    className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-teal-300 bg-teal-50 px-2.5 text-[11px] font-bold text-teal-900 dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-200 whitespace-nowrap"
+                    className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 text-[11px] font-bold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 whitespace-nowrap"
                   >
                     <Printer className="h-3.5 w-3.5 shrink-0" />
-                    <span>طباعة / حفظ النشرة PDF</span>
+                    <span>طباعة النشرة</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDownloadPdfForTarget(toLeafletTarget(item), `did-${item.id}`)}
+                    disabled={downloadingPdfKey === `did-${item.id}`}
+                    className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-teal-300 bg-teal-50 px-2.5 text-[11px] font-bold text-teal-900 dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-200 whitespace-nowrap disabled:opacity-60"
+                  >
+                    {downloadingPdfKey === `did-${item.id}` ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                    ) : (
+                      <FileDown className="h-3.5 w-3.5 shrink-0" />
+                    )}
+                    <span>حفظ النشرة PDF</span>
                   </button>
                 </div>
                 <div className="inline-flex items-center gap-1 text-[10px] font-semibold text-teal-800 dark:text-teal-300">
@@ -743,10 +770,23 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                         <button
                           type="button"
                           onClick={() => openLeafletModal(toLeafletTarget(drug), true)}
-                          className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50/80 px-3 py-2 text-xs font-bold text-teal-900 transition-colors hover:border-teal-400 hover:bg-teal-100/80 dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-200 dark:hover:bg-teal-950 whitespace-nowrap shrink-0"
+                          className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-800 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 whitespace-nowrap shrink-0"
                         >
                           <Printer className="h-3.5 w-3.5 shrink-0" />
-                          <span>طباعة / حفظ النشرة PDF</span>
+                          <span>طباعة النشرة</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadPdfForTarget(toLeafletTarget(drug), `local-${drug.id}`)}
+                          disabled={downloadingPdfKey === `local-${drug.id}`}
+                          className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50/80 px-3 py-2 text-xs font-bold text-teal-900 transition-colors hover:border-teal-400 hover:bg-teal-100/80 dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-200 dark:hover:bg-teal-950 whitespace-nowrap shrink-0 disabled:opacity-60"
+                        >
+                          {downloadingPdfKey === `local-${drug.id}` ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                          ) : (
+                            <FileDown className="h-3.5 w-3.5 shrink-0" />
+                          )}
+                          <span>حفظ النشرة PDF</span>
                         </button>
                       </div>
 
@@ -937,10 +977,23 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                         <button
                           type="button"
                           onClick={() => openLeafletModal(toLeafletTarget(item), true)}
-                          className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-teal-300 bg-teal-50 px-3 py-2 text-xs font-bold text-teal-900 transition-colors hover:bg-teal-100 dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-200 whitespace-nowrap shrink-0"
+                          className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-800 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 whitespace-nowrap shrink-0"
                         >
                           <Printer className="h-3.5 w-3.5 shrink-0" />
-                          <span>طباعة / حفظ النشرة PDF</span>
+                          <span>طباعة النشرة</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDownloadPdfForTarget(toLeafletTarget(item), `global-${item.id}`)}
+                          disabled={downloadingPdfKey === `global-${item.id}`}
+                          className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-teal-300 bg-teal-50 px-3 py-2 text-xs font-bold text-teal-900 transition-colors hover:bg-teal-100 dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-200 whitespace-nowrap shrink-0 disabled:opacity-60"
+                        >
+                          {downloadingPdfKey === `global-${item.id}` ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                          ) : (
+                            <FileDown className="h-3.5 w-3.5 shrink-0" />
+                          )}
+                          <span>حفظ النشرة PDF</span>
                         </button>
                       </div>
 
@@ -1023,10 +1076,23 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                   <button
                     type="button"
                     onClick={() => openLeafletModal(toLeafletTarget(aiFallbackDrug), true)}
-                    className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-teal-300 bg-teal-50 px-4 py-2.5 text-xs font-bold text-teal-900 transition-colors hover:bg-teal-100 dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-200 whitespace-nowrap shrink-0"
+                    className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-bold text-slate-800 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 whitespace-nowrap shrink-0"
                   >
                     <Printer className="h-4 w-4 shrink-0" />
-                    <span>طباعة / حفظ النشرة PDF</span>
+                    <span>طباعة النشرة</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleDownloadPdfForTarget(toLeafletTarget(aiFallbackDrug), `ai-${aiFallbackDrug.id}`)}
+                    disabled={downloadingPdfKey === `ai-${aiFallbackDrug.id}`}
+                    className="inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border border-teal-300 bg-teal-50 px-4 py-2.5 text-xs font-bold text-teal-900 transition-colors hover:bg-teal-100 dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-200 whitespace-nowrap shrink-0 disabled:opacity-60"
+                  >
+                    {downloadingPdfKey === `ai-${aiFallbackDrug.id}` ? (
+                      <Loader2 className="h-4 w-4 animate-spin shrink-0" />
+                    ) : (
+                      <FileDown className="h-4 w-4 shrink-0" />
+                    )}
+                    <span>حفظ النشرة PDF</span>
                   </button>
                 </div>
 
@@ -1130,10 +1196,23 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                     <button
                       type="button"
                       onClick={() => openLeafletModal(toLeafletTarget(item), true)}
-                      className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-teal-300 bg-teal-50 px-3 text-[11px] font-bold text-teal-900 dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-200 whitespace-nowrap"
+                      className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-slate-300 bg-white px-3 text-[11px] font-bold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 whitespace-nowrap"
                     >
                       <Printer className="h-3.5 w-3.5 shrink-0" />
-                      <span>طباعة / حفظ النشرة PDF</span>
+                      <span>طباعة النشرة</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => handleDownloadPdfForTarget(toLeafletTarget(item), `alt-${item.id}`)}
+                      disabled={downloadingPdfKey === `alt-${item.id}`}
+                      className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-teal-300 bg-teal-50 px-3 text-[11px] font-bold text-teal-900 dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-200 whitespace-nowrap disabled:opacity-60"
+                    >
+                      {downloadingPdfKey === `alt-${item.id}` ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                      ) : (
+                        <FileDown className="h-3.5 w-3.5 shrink-0" />
+                      )}
+                      <span>حفظ النشرة PDF</span>
                     </button>
                   </div>
                 </div>

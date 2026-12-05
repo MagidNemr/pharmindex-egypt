@@ -14,6 +14,7 @@ import {
   CheckCircle2,
   Clock,
   ExternalLink,
+  FileDown,
   FileText,
   FlaskConical,
   Heart,
@@ -42,6 +43,7 @@ import {
   getCachedLeaflet,
   needsLeafletEnrichment,
 } from '../utils/leafletCache.ts';
+import { downloadDrugLeafletPdf } from '../utils/leafletPdf.ts';
 import { strictActiveIngredientsMatch } from '../utils/ingredientMatcher.ts';
 import { formatRemainingAr } from '../utils/pillReminder.ts';
 import { buildWhatsAppDrugShareUrl, buildWhatsAppPharmacyInquiryUrl } from '../utils/shareDrug.ts';
@@ -107,6 +109,8 @@ export const DrugDetailView: React.FC<DrugDetailViewProps> = ({
   const [leafletFromCache, setLeafletFromCache] = useState(false);
   const [leafletModalOpen, setLeafletModalOpen] = useState(false);
   const [leafletModalAutoPrint, setLeafletModalAutoPrint] = useState(false);
+  const [downloadingPdf, setDownloadingPdf] = useState(false);
+  const [pdfFeedback, setPdfFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(null);
   const [reminderPopoverOpen, setReminderPopoverOpen] = useState(false);
   const [reminderSavedNotice, setReminderSavedNotice] = useState<string | null>(null);
 
@@ -307,6 +311,33 @@ export const DrugDetailView: React.FC<DrugDetailViewProps> = ({
     activeRecord.trade_name_ar || activeRecord.trade_name_en,
     resolved.strength
   );
+
+  const handleDirectPrint = () => {
+    document.body.classList.remove('printing-leaflet-modal');
+    window.print();
+  };
+
+  const handleDownloadLeafletPdf = async () => {
+    if (downloadingPdf) return;
+    setDownloadingPdf(true);
+    setPdfFeedback(null);
+    try {
+      const target = toLeafletTarget(activeRecord);
+      target.active_ingredient = resolved.activeIngredient;
+      target.strength = resolved.strength;
+      target.manufacturer = resolved.manufacturer;
+      const savedName = await downloadDrugLeafletPdf(target, aiLeaflet);
+      setPdfFeedback({ type: 'success', message: `تم تنزيل ملف النشرة بنجاح (${savedName})` });
+      setTimeout(() => setPdfFeedback(null), 4000);
+    } catch (err) {
+      setPdfFeedback({
+        type: 'error',
+        message: err instanceof Error ? err.message : 'تعذر تحويل النشرة وتنزيلها كملف PDF حالياً.',
+      });
+    } finally {
+      setDownloadingPdf(false);
+    }
+  };
 
   const combinedContraAndWarnings = [
     resolved.contraindications ? `موانع الاستخدام:\n${resolved.contraindications}` : '',
@@ -568,11 +599,25 @@ export const DrugDetailView: React.FC<DrugDetailViewProps> = ({
 
                   <button
                     type="button"
-                    onClick={() => openLeafletModal(true)}
-                    className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-2xl border border-teal-200 bg-teal-50/90 px-4 py-3 text-xs font-bold text-teal-900 shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:border-teal-400 hover:bg-teal-100 active:scale-[0.98] dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-200 dark:hover:bg-teal-950 whitespace-nowrap shrink-0 sm:text-sm"
+                    onClick={handleDirectPrint}
+                    className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-2xl border border-slate-300 bg-white px-4 py-3 text-xs font-extrabold text-slate-900 shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:border-slate-400 hover:bg-slate-50 active:scale-[0.98] dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700 whitespace-nowrap shrink-0 sm:text-sm"
                   >
                     <Printer className="h-4 w-4 shrink-0" />
-                    <span>طباعة / حفظ النشرة PDF</span>
+                    <span>طباعة النشرة</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleDownloadLeafletPdf}
+                    disabled={downloadingPdf}
+                    className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-2xl border border-teal-200 bg-teal-50/90 px-4 py-3 text-xs font-extrabold text-teal-900 shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:border-teal-400 hover:bg-teal-100 active:scale-[0.98] disabled:opacity-60 dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-200 dark:hover:bg-teal-950 whitespace-nowrap shrink-0 sm:text-sm"
+                  >
+                    {downloadingPdf ? (
+                      <Loader2 className="h-4 w-4 animate-spin shrink-0" />
+                    ) : (
+                      <FileDown className="h-4 w-4 shrink-0" />
+                    )}
+                    <span>{downloadingPdf ? 'جاري حفظ PDF...' : 'حفظ النشرة PDF'}</span>
                   </button>
 
                   <button
@@ -602,6 +647,19 @@ export const DrugDetailView: React.FC<DrugDetailViewProps> = ({
                     <span>اسأل صيدلية على واتساب</span>
                   </a>
                 </div>
+
+                {pdfFeedback && (
+                  <div
+                    className={`flex items-center gap-2 rounded-xl border px-3.5 py-2 text-xs font-bold ${
+                      pdfFeedback.type === 'success'
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200'
+                        : 'border-red-200 bg-red-50 text-red-800 dark:border-red-800 dark:bg-red-950/40 dark:text-red-200'
+                    }`}
+                  >
+                    <CheckCircle2 className="h-4 w-4 shrink-0" />
+                    <span>{pdfFeedback.message}</span>
+                  </div>
+                )}
 
                 {/* Inline Dose Reminder Interval Picker */}
                 {reminderPopoverOpen && (
@@ -734,8 +792,8 @@ export const DrugDetailView: React.FC<DrugDetailViewProps> = ({
                   <ExternalLink className="h-3.5 w-3.5" />
                 </a>
               ) : (
-                <span className="text-slate-400 dark:text-slate-500">
-                  يمكنك طباعة أو حفظ النشرة الكاملة بصيغة PDF من الأزرار أعلى البطاقة
+                <span className="no-print text-slate-400 dark:text-slate-500">
+                  يمكنك طباعة النشرة مباشرة أو حفظها كملف PDF من الأزرار أعلى البطاقة
                 </span>
               )}
             </div>
@@ -761,12 +819,12 @@ export const DrugDetailView: React.FC<DrugDetailViewProps> = ({
           </div>
 
           {leafletLoading ? (
-            <span className="inline-flex items-center gap-1.5 rounded-lg border border-teal-200 bg-teal-50 px-3 py-1 text-xs font-bold text-teal-800 dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-300">
+            <span className="no-print inline-flex items-center gap-1.5 rounded-lg border border-teal-200 bg-teal-50 px-3 py-1 text-xs font-bold text-teal-800 dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-300">
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
               <span>جاري تجهيز النشرة الكاملة...</span>
             </span>
           ) : aiLeaflet ? (
-            <span className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1 text-[11px] font-bold text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
+            <span className="no-print inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1 text-[11px] font-bold text-emerald-800 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300">
               <Sparkles className="h-3.5 w-3.5" />
               <span>{leafletFromCache ? 'محفوظة في الذاكرة للعرض الفوري' : 'مُحدّثة ومحفوظة تلقائياً'}</span>
             </span>
@@ -793,7 +851,7 @@ export const DrugDetailView: React.FC<DrugDetailViewProps> = ({
         ) : (
           <div className="divide-y divide-slate-200 dark:divide-slate-800">
             {leafletError && (
-              <div className="flex flex-wrap items-center justify-between gap-3 bg-amber-50/80 px-6 py-3.5 text-xs text-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+              <div className="no-print flex flex-wrap items-center justify-between gap-3 bg-amber-50/80 px-6 py-3.5 text-xs text-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
                 <span>{leafletError}</span>
                 <button
                   type="button"
