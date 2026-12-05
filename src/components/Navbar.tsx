@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { MapPin } from 'lucide-react';
+import { HelpCircle, MapPin } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton.tsx';
 
 export type AppRoute = 'catalog' | 'scanner' | 'advisor' | 'pwa-guide' | 'admin' | 'detail';
@@ -7,9 +7,10 @@ export type AppRoute = 'catalog' | 'scanner' | 'advisor' | 'pwa-guide' | 'admin'
 interface NavbarProps {
   activeRoute: AppRoute;
   onNavigate: (route: AppRoute) => void;
+  onOpenUserGuide: () => void;
 }
 
-export const Navbar: React.FC<NavbarProps> = ({ activeRoute, onNavigate }) => {
+export const Navbar: React.FC<NavbarProps> = ({ activeRoute, onNavigate, onOpenUserGuide }) => {
   const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(null);
 
   // If browser geolocation permission is already granted, silently pre-fill coordinates for 1-tap accuracy
@@ -90,6 +91,16 @@ export const Navbar: React.FC<NavbarProps> = ({ activeRoute, onNavigate }) => {
 
         {/* Zone 3: Actions including Nearest Pharmacy + Install + Admin */}
         <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={onOpenUserGuide}
+            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-xs font-bold text-sky-900 transition-colors hover:bg-sky-100 whitespace-nowrap shrink-0 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-200 dark:hover:bg-sky-950"
+            title="دليل طريقة الاستخدام والتفعيل"
+          >
+            <HelpCircle className="h-3.5 w-3.5 text-sky-700 dark:text-sky-300" />
+            <span>طريقة الاستخدام والتفعيل</span>
+          </button>
+
           <a
             href={nearestPharmacyUrl}
             target="_blank"
@@ -107,7 +118,7 @@ export const Navbar: React.FC<NavbarProps> = ({ activeRoute, onNavigate }) => {
             title="فتح أقرب الصيدليات المفتوحة على خرائط جوجل"
           >
             <MapPin className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-            <span>أقرب صيدلية مني</span>
+            <span className="hidden sm:inline">أقرب صيدلية مني</span>
           </a>
 
           <PWAInstallButton onOpenInstallGuide={() => onNavigate('pwa-guide')} />

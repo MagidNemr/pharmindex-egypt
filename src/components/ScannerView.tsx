@@ -1,5 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { BrowserMultiFormatReader } from '@zxing/browser';
+import { BarcodeFormat, DecodeHintType } from '@zxing/library';
 import {
   Ban,
   Barcode,
@@ -122,6 +123,11 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
   const [barcodeGlobalMatches, setBarcodeGlobalMatches] = useState<HybridDrugRecord[]>([]);
   const [barcodeAiFallback, setBarcodeAiFallback] = useState<HybridDrugRecord | null>(null);
   const [barcodeSearching, setBarcodeSearching] = useState(false);
+  const [barcodeScannerOpen, setBarcodeScannerOpen] = useState(false);
+  const [barcodeScannerError, setBarcodeScannerError] = useState<string | null>(null);
+  const barcodeVideoRef = useRef<HTMLVideoElement | null>(null);
+  const barcodeControlsRef = useRef<{ stop: () => void } | null>(null);
+  const barcodeHandledRef = useRef(false);
 
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [ocrLoading, setOcrLoading] = useState(false);
@@ -187,7 +193,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
     };
   }, []);
 
-  const lookupBarcodeInDb = async (code: string) => {
+  const lookupBarcodeInDb = useCallback(async (code: string) => {
     const clean = code.trim();
     if (!clean) return;
     setBarcodeSearching(true);
@@ -216,7 +222,117 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
     } finally {
       setBarcodeSearching(false);
     }
+  }, []);
+
+  const stopBarcodeCameraStream = useCallback(() => {
+    try {
+      barcodeControlsRef.current?.stop();
+    } catch {
+      // ignore stop error
+    }
+    barcodeControlsRef.current = null;
+    if (barcodeVideoRef.current && barcodeVideoRef.current.srcObject) {
+      const stream = barcodeVideoRef.current.srcObject as MediaStream;
+      stream.getTracks().forEach((t) => t.stop());
+      barcodeVideoRef.current.srcObject = null;
+    }
+  }, []);
+
+  const closeBarcodeScanner = useCallback(() => {
+    stopBarcodeCameraStream();
+    setBarcodeScannerOpen(false);
+    setBarcodeScannerError(null);
+  }, [stopBarcodeCameraStream]);
+
+  const openBarcodeScanner = () => {
+    if (onBeforeScan && !onBeforeScan()) return;
+    stopCamera();
+    barcodeHandledRef.current = false;
+    setBarcodeScannerError(null);
+    setBarcodeScannerOpen(true);
   };
+
+  useEffect(() => {
+    if (!barcodeScannerOpen) {
+      stopBarcodeCameraStream();
+      return;
+    }
+
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      setBarcodeScannerError(
+        'المتصفح الحالي لا يدعم البث المباشر للكاميرا. يمكنك إدخال رقم الباركود يدوياً أو اختيار صورة من المعرض.'
+      );
+      return;
+    }
+
+    const videoEl = barcodeVideoRef.current;
+    if (!videoEl) return;
+
+    let cancelled = false;
+    barcodeHandledRef.current = false;
+
+    const hints = new Map<DecodeHintType, unknown>();
+    hints.set(DecodeHintType.POSSIBLE_FORMATS, [
+      BarcodeFormat.EAN_13,
+      BarcodeFormat.EAN_8,
+      BarcodeFormat.UPC_A,
+      BarcodeFormat.UPC_E,
+      BarcodeFormat.CODE_128,
+      BarcodeFormat.CODE_39,
+      BarcodeFormat.ITF,
+      BarcodeFormat.QR_CODE,
+      BarcodeFormat.DATA_MATRIX,
+    ]);
+    hints.set(DecodeHintType.TRY_HARDER, true);
+
+    const reader = new BrowserMultiFormatReader(hints, {
+      delayBetweenScanAttempts: 100,
+      delayBetweenScanSuccess: 400,
+    });
+
+    reader
+      .decodeFromConstraints(
+        {
+          video: {
+            facingMode: { ideal: 'environment' },
+            width: { ideal: 1280 },
+            height: { ideal: 720 },
+          },
+        },
+        videoEl,
+        (result) => {
+          if (cancelled || barcodeHandledRef.current || !result) return;
+          const decodedText = result.getText()?.trim();
+          if (!decodedText) return;
+
+          barcodeHandledRef.current = true;
+          stopBarcodeCameraStream();
+          setBarcodeScannerOpen(false);
+          setBarcodeScannerError(null);
+          setManualBarcode(decodedText);
+          void lookupBarcodeInDb(decodedText);
+        }
+      )
+      .then((controls) => {
+        if (cancelled) {
+          controls.stop();
+          return;
+        }
+        barcodeControlsRef.current = controls;
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setBarcodeScannerError(
+            'تعذر تشغيل الكاميرا لقراءة الباركود. تأكد من منح إذن الكاميرا للمتصفح أو جرّب إدخال الرقم يدوياً.'
+          );
+        }
+      });
+
+    return () => {
+      cancelled = true;
+      stopBarcodeCameraStream();
+    };
+  }, [barcodeScannerOpen, lookupBarcodeInDb, stopBarcodeCameraStream]);
 
   const startLiveCamera = async () => {
     setCameraError(null);
@@ -607,7 +723,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                     if (onBeforeScan && !onBeforeScan()) return;
                     lookupBarcodeInDb(manualBarcode);
                   }}
-                  className="mt-3 flex gap-2"
+                  className="mt-3 flex flex-wrap items-center gap-2"
                 >
                   <input
                     type="text"
@@ -615,17 +731,33 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                     onChange={(e) => setManualBarcode(e.target.value)}
                     placeholder="مثال: 6221234567890"
                     dir="ltr"
-                    className="font-mono-num h-11 flex-1 rounded-lg border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:border-teal-700 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                    className="font-mono-num h-11 min-w-[160px] flex-1 rounded-xl border border-slate-300 bg-white px-3 text-sm text-slate-900 focus:border-teal-700 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
                   />
                   <button
                     type="submit"
                     disabled={barcodeSearching}
-                    className="inline-flex h-11 items-center gap-1.5 rounded-lg bg-slate-900 px-4 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-white dark:text-slate-900"
+                    className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-xl bg-slate-900 px-4 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-60 dark:bg-white dark:text-slate-900"
                   >
                     {barcodeSearching ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
                     <span>بحث</span>
                   </button>
+                  <button
+                    type="button"
+                    onClick={openBarcodeScanner}
+                    className="inline-flex h-11 w-full shrink-0 items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-teal-700 via-emerald-600 to-teal-600 px-4 text-xs font-extrabold text-white shadow-md shadow-teal-900/15 transition-all hover:from-teal-800 hover:to-emerald-700 active:scale-[0.98] sm:w-auto"
+                  >
+                    <Camera className="h-4 w-4 shrink-0" />
+                    <Barcode className="h-4 w-4 shrink-0" />
+                    <span>مسح الباركود بالكاميرا</span>
+                  </button>
                 </form>
+
+                {barcodeSearching && (
+                  <div className="mt-3 flex items-center gap-2 rounded-lg border border-teal-200 bg-teal-50/70 px-3 py-2 text-xs font-semibold text-teal-800 dark:border-teal-900 dark:bg-teal-950/40 dark:text-teal-300">
+                    <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
+                    <span>جاري البحث عن الدواء برقم الباركود ({lastBarcodeDecoded})...</span>
+                  </div>
+                )}
 
                 {lastBarcodeDecoded && barcodeMatches !== null && (
                   <div className="mt-4 space-y-2 border-t border-slate-200 pt-3 dark:border-slate-800">
@@ -1453,6 +1585,102 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
           onAfterCloseLeaflet?.();
         }}
       />
+
+      {/* Dedicated Fast Live Barcode & QR Camera Modal */}
+      {barcodeScannerOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="مسح الباركود بالكاميرا"
+          className="no-print fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm"
+        >
+          <div className="flex w-full max-w-lg flex-col overflow-hidden rounded-3xl border border-teal-500/30 bg-slate-900 text-white shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-800 px-5 py-4">
+              <div className="flex items-center gap-2.5">
+                <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-teal-500 to-emerald-600 text-white shadow-sm">
+                  <Barcode className="h-5 w-5" />
+                </span>
+                <div>
+                  <h3 className="font-display text-sm font-extrabold text-white sm:text-base">
+                    مسح الباركود بالكاميرا
+                  </h3>
+                  <p className="font-mono-num text-[11px] text-teal-300" dir="ltr">
+                    EAN-13 · UPC · Code-128 · QR Code
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={closeBarcodeScanner}
+                className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/40 bg-rose-500/15 px-3 py-2 text-xs font-bold text-rose-200 transition-colors hover:bg-rose-600 hover:text-white"
+              >
+                <X className="h-4 w-4" />
+                <span>إغلاق الكاميرا</span>
+              </button>
+            </div>
+
+            <div className="relative aspect-[4/3] w-full overflow-hidden bg-black">
+              <video
+                ref={barcodeVideoRef}
+                playsInline
+                muted
+                autoPlay
+                className="h-full w-full object-cover"
+              />
+
+              {/* Centered Red / Teal Barcode Targeting Frame */}
+              {!barcodeScannerError && (
+                <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center p-6">
+                  <div className="relative flex h-44 w-72 max-w-[85%] items-center justify-center rounded-2xl border-2 border-teal-400/80 shadow-[0_0_0_9999px_rgba(2,6,23,0.48)] sm:h-48 sm:w-80">
+                    {/* Corner brackets */}
+                    <span className="absolute -top-1 -right-1 h-6 w-6 rounded-tr-xl border-t-4 border-r-4 border-teal-400" />
+                    <span className="absolute -top-1 -left-1 h-6 w-6 rounded-tl-xl border-t-4 border-l-4 border-teal-400" />
+                    <span className="absolute -bottom-1 -right-1 h-6 w-6 rounded-br-xl border-b-4 border-r-4 border-teal-400" />
+                    <span className="absolute -bottom-1 -left-1 h-6 w-6 rounded-bl-xl border-b-4 border-l-4 border-teal-400" />
+
+                    {/* Red laser aiming line */}
+                    <div className="h-0.5 w-[90%] animate-pulse rounded-full bg-gradient-to-r from-transparent via-rose-500 to-transparent shadow-[0_0_14px_2px_rgba(244,63,94,0.95)]" />
+                  </div>
+                  <p className="mt-4 rounded-full bg-slate-950/75 px-3.5 py-1.5 text-center text-[11px] font-bold text-teal-100 backdrop-blur-xs">
+                    ضع الباركود أو رمز QR داخل الإطار ليتم التقاطه والبحث فوراً
+                  </p>
+                </div>
+              )}
+
+              {barcodeScannerError && (
+                <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-slate-950/90 p-6 text-center">
+                  <ShieldAlert className="h-10 w-10 text-amber-400" />
+                  <p className="max-w-sm text-xs leading-relaxed text-amber-100">
+                    {barcodeScannerError}
+                  </p>
+                  <button
+                    type="button"
+                    onClick={closeBarcodeScanner}
+                    className="mt-1 inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white hover:bg-rose-700"
+                  >
+                    <X className="h-4 w-4" />
+                    <span>إغلاق الكاميرا</span>
+                  </button>
+                </div>
+              )}
+            </div>
+
+            <div className="flex items-center justify-between gap-3 border-t border-slate-800 bg-slate-950/70 px-5 py-3.5">
+              <span className="text-[11px] text-slate-400">
+                سيتم إغلاق الكاميرا تلقائياً فور قراءة الباركود.
+              </span>
+              <button
+                type="button"
+                onClick={closeBarcodeScanner}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-slate-800 px-4 py-2 text-xs font-bold text-white hover:bg-slate-700"
+              >
+                <StopCircle className="h-4 w-4 text-rose-400" />
+                <span>إغلاق الكاميرا</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

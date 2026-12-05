@@ -8,6 +8,7 @@ import {
   ExternalLink,
   FileText,
   Heart,
+  HelpCircle,
   Home,
   LayoutGrid,
   Mail,
@@ -31,6 +32,7 @@ import { PWABuilderGuideView } from './components/PWABuilderGuideView.tsx';
 import { ScannerView } from './components/ScannerView.tsx';
 import { SplashScreen } from './components/SplashScreen.tsx';
 import { TrialStatusBanner } from './components/TrialStatusBanner.tsx';
+import { UserGuideModal } from './components/UserGuideModal.tsx';
 import type {
   Drug,
   DrugWithAlternatives,
@@ -131,6 +133,7 @@ export default function App() {
   const [licenseState, setLicenseState] = useState(readLocalLicenseState);
   const [activationWhatsapp, setActivationWhatsapp] = useState<string>(getStoredActivationWhatsapp);
   const [showActivationModal, setShowActivationModal] = useState(false);
+  const [showUserGuideModal, setShowUserGuideModal] = useState(false);
   const [allowCurrentThirdResult, setAllowCurrentThirdResult] = useState(false);
 
   useEffect(() => {
@@ -467,7 +470,11 @@ export default function App() {
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 pb-24 md:pb-0 dark:bg-slate-950 dark:text-slate-100">
       <SplashScreen />
-      <Navbar activeRoute={route} onNavigate={handleNavigate} />
+      <Navbar
+        activeRoute={route}
+        onNavigate={handleNavigate}
+        onOpenUserGuide={() => setShowUserGuideModal(true)}
+      />
       <TrialStatusBanner
         deviceId={licenseState.deviceId}
         usedTrials={licenseState.usedTrials}
@@ -688,6 +695,15 @@ export default function App() {
                 className="hover:text-slate-900 dark:hover:text-white"
               >
                 إخلاء المسؤولية الطبية
+              </button>
+              <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">|</span>
+              <button
+                type="button"
+                onClick={() => setShowUserGuideModal(true)}
+                className="inline-flex items-center gap-1 font-bold text-teal-700 hover:text-teal-900 dark:text-teal-400 dark:hover:text-teal-300"
+              >
+                <HelpCircle className="h-3.5 w-3.5" />
+                <span>طريقة الاستخدام والتفعيل</span>
               </button>
               <span className="text-slate-300 dark:text-slate-700" aria-hidden="true">|</span>
               <button
@@ -1014,6 +1030,17 @@ export default function App() {
                 type="button"
                 onClick={() => {
                   setShowMobileMoreDrawer(false);
+                  setShowUserGuideModal(true);
+                }}
+                className="inline-flex items-center gap-1 text-sky-700 dark:text-sky-400"
+              >
+                <HelpCircle className="h-3.5 w-3.5" />
+                <span>طريقة الاستخدام والتفعيل</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setShowMobileMoreDrawer(false);
                   setLegalModal('contact');
                 }}
                 className="inline-flex items-center gap-1 text-teal-700 dark:text-teal-400"
@@ -1165,6 +1192,17 @@ export default function App() {
         onActivated={handleActivated}
         onClose={isHardLocked ? undefined : () => setShowActivationModal(false)}
         onOpenAdmin={() => handleNavigate('admin')}
+      />
+
+      <UserGuideModal
+        isOpen={showUserGuideModal}
+        onClose={() => setShowUserGuideModal(false)}
+        deviceId={licenseState.deviceId}
+        remainingTrials={remainingTrials}
+        isActivated={licenseState.isActivated}
+        isAdminLoggedIn={isAdminLoggedIn}
+        whatsappNumber={activationWhatsapp}
+        onOpenActivation={() => setShowActivationModal(true)}
       />
 
       <OfflineIndicator />
