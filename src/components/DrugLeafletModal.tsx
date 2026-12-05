@@ -267,7 +267,7 @@ export const DrugLeafletModal: React.FC<DrugLeafletModalProps> = ({
   }, [drug, generatedLeaflet, downloadingPdf]);
 
   useEffect(() => {
-    if (!isOpen || !autoPrint || loading || !generatedLeaflet || autoPrintedForOpenRef.current) {
+    if (!isOpen || !autoPrint || loading || !merged || autoPrintedForOpenRef.current) {
       return;
     }
     autoPrintedForOpenRef.current = true;
@@ -275,7 +275,7 @@ export const DrugLeafletModal: React.FC<DrugLeafletModalProps> = ({
       handlePrint();
     }, 180);
     return () => clearTimeout(timer);
-  }, [isOpen, autoPrint, loading, generatedLeaflet, handlePrint]);
+  }, [isOpen, autoPrint, loading, merged, handlePrint]);
 
   const handleShareNativeOrCopy = async () => {
     if (!drug || !merged) return;

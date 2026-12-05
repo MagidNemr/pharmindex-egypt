@@ -133,6 +133,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
   const [leafletModalTarget, setLeafletModalTarget] = useState<LeafletTargetDrug | null>(null);
   const [leafletAutoPrint, setLeafletAutoPrint] = useState(false);
   const [downloadingPdfKey, setDownloadingPdfKey] = useState<string | null>(null);
+  const [pdfNotice, setPdfNotice] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
 
   const openLeafletModal = (target: LeafletTargetDrug, autoPrint = false) => {
     setLeafletAutoPrint(autoPrint);
@@ -142,8 +143,16 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
   const handleDownloadPdfForTarget = async (target: LeafletTargetDrug, key: string) => {
     if (downloadingPdfKey) return;
     setDownloadingPdfKey(key);
+    setPdfNotice(null);
     try {
-      await downloadDrugLeafletPdf(target);
+      const savedName = await downloadDrugLeafletPdf(target);
+      setPdfNotice({ type: 'success', text: `تم تنزيل ملف النشرة بنجاح (${savedName})` });
+      setTimeout(() => setPdfNotice(null), 4000);
+    } catch (err) {
+      setPdfNotice({
+        type: 'error',
+        text: err instanceof Error ? err.message : 'تعذر تصدير النشرة بصيغة PDF حالياً.',
+      });
     } finally {
       setDownloadingPdfKey(null);
     }
@@ -1407,6 +1416,19 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
             </div>
           )}
         </section>
+      )}
+
+      {pdfNotice && (
+        <div
+          role="status"
+          className={`no-print fixed bottom-20 left-4 right-4 z-50 mx-auto max-w-md rounded-2xl border px-4 py-3 text-xs font-bold shadow-xl backdrop-blur-md sm:left-auto sm:right-6 ${
+            pdfNotice.type === 'success'
+              ? 'border-emerald-300 bg-emerald-50/95 text-emerald-900 dark:border-emerald-800 dark:bg-emerald-950/95 dark:text-emerald-200'
+              : 'border-red-300 bg-red-50/95 text-red-900 dark:border-red-800 dark:bg-red-950/95 dark:text-red-200'
+          }`}
+        >
+          {pdfNotice.text}
+        </div>
       )}
 
       <DrugLeafletModal

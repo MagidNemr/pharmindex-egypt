@@ -197,9 +197,10 @@ export async function downloadDrugLeafletPdf(
     .join('');
 
   const host = document.createElement('div');
+  host.id = 'leaflet-pdf-export-host';
   host.setAttribute('dir', 'rtl');
   host.style.position = 'fixed';
-  host.style.left = '-12000px';
+  host.style.left = '-9999px';
   host.style.top = '0';
   host.style.width = '740px';
   host.style.background = '#ffffff';
@@ -266,6 +267,9 @@ export async function downloadDrugLeafletPdf(
           useCORS: true,
           backgroundColor: '#ffffff',
           logging: false,
+          scrollX: 0,
+          scrollY: 0,
+          windowWidth: 794,
           onclone: (clonedDoc: Document) => {
             // Strip Tailwind v4 stylesheets containing oklch()/color-mix() so html2canvas never fails parsing colors
             const styleNodes = clonedDoc.querySelectorAll('style, link[rel="stylesheet"]');
@@ -282,6 +286,13 @@ export async function downloadDrugLeafletPdf(
             clonedDoc.body.style.background = '#ffffff';
             clonedDoc.body.style.color = '#0f172a';
             clonedDoc.body.style.margin = '0';
+            const clonedHost = clonedDoc.getElementById('leaflet-pdf-export-host');
+            if (clonedHost) {
+              clonedHost.style.position = 'static';
+              clonedHost.style.left = '0';
+              clonedHost.style.top = '0';
+              clonedHost.style.zIndex = 'auto';
+            }
           },
         },
         jsPDF: {
