@@ -27,6 +27,7 @@ import { ActivationLockModal } from './components/ActivationLockModal.tsx';
 import { AdminView } from './components/AdminView.tsx';
 import { AdvisorView } from './components/AdvisorView.tsx';
 import { CatalogView } from './components/CatalogView.tsx';
+import { CookieConsentBanner } from './components/CookieConsentBanner.tsx';
 import { DrugDetailView } from './components/DrugDetailView.tsx';
 import { LabReaderView } from './components/LabReaderView.tsx';
 import { MedicalRadarView } from './components/MedicalRadarView.tsx';
@@ -1324,6 +1325,8 @@ export default function App() {
         whatsappNumber={activationWhatsapp}
         onOpenActivation={() => setShowActivationModal(true)}
       />
+
+      <CookieConsentBanner />
 
       <OfflineIndicator />
     </div>
