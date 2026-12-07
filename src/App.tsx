@@ -50,10 +50,12 @@ import type {
 import {
   MAX_FREE_TRIALS,
   getStoredActivationWhatsapp,
+  getStoredBlogDownloadUrl,
   readLocalLicenseState,
   resetLocalDeviceTrial,
   saveStoredActivationKey,
   saveStoredActivationWhatsapp,
+  saveStoredBlogDownloadUrl,
   saveTrialUsedCount,
 } from './utils/licensing.ts';
 import {
@@ -140,6 +142,7 @@ export default function App() {
   const [adminUsername, setAdminUsername] = useState<string>('');
   const [licenseState, setLicenseState] = useState(readLocalLicenseState);
   const [activationWhatsapp, setActivationWhatsapp] = useState<string>(getStoredActivationWhatsapp);
+  const [blogDownloadUrl, setBlogDownloadUrl] = useState<string>(getStoredBlogDownloadUrl);
   const [showActivationModal, setShowActivationModal] = useState(false);
   const [showUserGuideModal, setShowUserGuideModal] = useState(false);
   const [allowCurrentThirdResult, setAllowCurrentThirdResult] = useState(false);
@@ -534,6 +537,7 @@ export default function App() {
       <Navbar
         activeRoute={route}
         advisorTab={advisorInitialTab}
+        blogDownloadUrl={blogDownloadUrl}
         onNavigate={handleNavigate}
         onGoHomeClean={handleGoCleanHome}
         onOpenScannerClean={() => {
@@ -623,6 +627,7 @@ export default function App() {
             onOpenLabReader={() => handleNavigate('lab-reader')}
             onOpenMedicalRadar={() => handleNavigate('radar')}
             onOpenPwaGuide={() => handleNavigate('pwa-guide')}
+            blogDownloadUrl={blogDownloadUrl}
             onResetFilters={() => {
               setSearchQuery('');
               setDosageFormFilter('all');
@@ -724,6 +729,11 @@ export default function App() {
               const cleaned = saveStoredActivationWhatsapp(phone);
               setActivationWhatsapp(cleaned);
             }}
+            blogDownloadUrl={blogDownloadUrl}
+            onBlogDownloadUrlUpdated={(url) => {
+              const saved = saveStoredBlogDownloadUrl(url);
+              setBlogDownloadUrl(saved);
+            }}
             onResetMyDeviceTrial={handleResetMyDeviceTrial}
             onCatalogUpdated={() => fetchDrugs(false)}
             onMonetizationUpdated={fetchMonetization}
@@ -765,7 +775,7 @@ export default function App() {
                 <span>تواصل معنا</span>
               </button>
               <a
-                href={OFFICIAL_BLOG_URL}
+                href={blogDownloadUrl || OFFICIAL_BLOG_URL}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-bold text-amber-900 transition-colors hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-300"
@@ -1093,7 +1103,7 @@ export default function App() {
                   <FileText className="h-5 w-5" />
                 </span>
                 <div>
-                  <p className="font-display text-xs font-extrabold text-slate-900 dark:text-white">قارئ الروشتات AI</p>
+                  <p className="font-display text-xs font-extrabold text-slate-900 dark:text-white">قارئ الروشتات الذكي</p>
                   <p className="text-[10px] text-teal-700 dark:text-teal-300">تحليل الخطوط والنشرات</p>
                 </div>
               </button>
@@ -1185,7 +1195,7 @@ export default function App() {
                 <span>تواصل مع المطور</span>
               </button>
               <a
-                href={OFFICIAL_BLOG_URL}
+                href={blogDownloadUrl || OFFICIAL_BLOG_URL}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1 text-amber-700 dark:text-amber-400"
