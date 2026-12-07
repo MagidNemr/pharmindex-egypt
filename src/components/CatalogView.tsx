@@ -73,6 +73,7 @@ interface CatalogViewProps {
   onOpenLabReader: () => void;
   onOpenMedicalRadar: () => void;
   onOpenPwaGuide: () => void;
+  blogDownloadUrl: string;
   onResetFilters: () => void;
   monetization: Omit<MonetizationSettings, 'admob_app_id' | 'admob_banner_unit_id' | 'updated_at'>;
   onBeforeOpenLeaflet?: () => boolean;
@@ -134,6 +135,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
   onOpenLabReader,
   onOpenMedicalRadar,
   onOpenPwaGuide,
+  blogDownloadUrl,
   onResetFilters,
   monetization,
   onBeforeOpenLeaflet,
@@ -222,8 +224,8 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
 
   return (
     <div className="space-y-7">
-      {/* Smart Mobile Install Banner */}
-      <MobileInstallBanner onOpenGuide={onOpenPwaGuide} />
+      {/* Smart Mobile APK Download Banner */}
+      <MobileInstallBanner blogDownloadUrl={blogDownloadUrl} />
 
       {/* Top Responsive Ad Banner (Admin Controlled) */}
       <AdSlot

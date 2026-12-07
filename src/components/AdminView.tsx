@@ -36,10 +36,12 @@ import type {
   MonetizationSettings,
 } from '../types.ts';
 import {
+  DEFAULT_BLOG_DOWNLOAD_URL,
   MAX_FREE_TRIALS,
   formatWhatsappInternational,
   generateActivationKeyForDevice,
   normalizeDeviceId,
+  sanitizeBlogDownloadUrl,
 } from '../utils/licensing.ts';
 import { fetchApiJson, StaticHostUnavailableError } from '../utils/safeApiFetch.ts';
 import { loadStaticEgyptianDrugs } from '../utils/staticCatalogFallback.ts';
@@ -109,6 +111,8 @@ interface AdminViewProps {
   isActivated: boolean;
   activationWhatsapp: string;
   onActivationWhatsappUpdated: (phone: string) => void;
+  blogDownloadUrl: string;
+  onBlogDownloadUrlUpdated: (url: string) => void;
   onResetMyDeviceTrial: () => void;
   onCatalogUpdated: () => void;
   onMonetizationUpdated: () => void;
@@ -150,6 +154,8 @@ export const AdminView: React.FC<AdminViewProps> = ({
   isActivated,
   activationWhatsapp,
   onActivationWhatsappUpdated,
+  blogDownloadUrl,
+  onBlogDownloadUrlUpdated,
   onResetMyDeviceTrial,
   onCatalogUpdated,
   onMonetizationUpdated,
@@ -171,6 +177,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const [copiedDeliveryMsg, setCopiedDeliveryMsg] = useState(false);
   const [whatsappInput, setWhatsappInput] = useState(activationWhatsapp);
   const [savingWhatsapp, setSavingWhatsapp] = useState(false);
+  const [blogUrlInput, setBlogUrlInput] = useState(blogDownloadUrl || DEFAULT_BLOG_DOWNLOAD_URL);
   const [stats, setStats] = useState<AdminStats | null>(null);
   const [drugs, setDrugs] = useState<Drug[]>([]);
   const [filterText, setFilterText] = useState('');
@@ -219,6 +226,10 @@ export const AdminView: React.FC<AdminViewProps> = ({
   useEffect(() => {
     setWhatsappInput(activationWhatsapp);
   }, [activationWhatsapp]);
+
+  useEffect(() => {
+    setBlogUrlInput(blogDownloadUrl || DEFAULT_BLOG_DOWNLOAD_URL);
+  }, [blogDownloadUrl]);
 
   useEffect(() => {
     fetchApiJson<AdminAuthStatus>('/api/admin/auth-status')
@@ -444,6 +455,17 @@ export const AdminView: React.FC<AdminViewProps> = ({
     } finally {
       setSavingWhatsapp(false);
     }
+  };
+
+  const handleSaveBlogDownloadUrl = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleaned = sanitizeBlogDownloadUrl(blogUrlInput);
+    onBlogDownloadUrlUpdated(cleaned);
+    setBlogUrlInput(cleaned);
+    setFeedback({
+      type: 'ok',
+      text: `تم حفظ رابط تحميل التطبيق بمدونة النمر للمعلوميات (${cleaned}) بنجاح.`,
+    });
   };
 
   const handleFileUpload = async (file: File, target: 'image' | 'pdf') => {
@@ -1920,6 +1942,49 @@ export const AdminView: React.FC<AdminViewProps> = ({
               >
                 {savingWhatsapp && <Loader2 className="h-4 w-4 animate-spin" />}
                 <span>حفظ رقم واتساب التفعيل</span>
+              </button>
+            </form>
+
+            {/* Editable Alnemr Blog APK Download Article URL */}
+            <form
+              onSubmit={handleSaveBlogDownloadUrl}
+              className="space-y-4 rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900"
+            >
+              <div className="flex items-start gap-3">
+                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-teal-700 dark:bg-teal-950 dark:text-teal-300">
+                  <Download className="h-5 w-5" />
+                </div>
+                <div>
+                  <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
+                    رابط تحميل التطبيق (مدونة النمر للمعلوميات)
+                  </h2>
+                  <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                    الرابط الذي ينتقل إليه الزائر عند الضغط على زر تحميل التطبيق APK في الشريط العلوي أو إشعار الموبايل.
+                  </p>
+                </div>
+              </div>
+
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  رابط مقال التحميل في المدونة
+                </label>
+                <input
+                  type="url"
+                  dir="ltr"
+                  required
+                  value={blogUrlInput}
+                  onChange={(e) => setBlogUrlInput(e.target.value)}
+                  placeholder="https://magid-nemr.blogspot.com/..."
+                  className="font-mono-num h-11 w-full rounded-xl border border-slate-300 bg-slate-50 px-4 text-xs font-bold text-slate-900 focus:border-teal-700 focus:bg-white focus:outline-none sm:text-sm dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                />
+              </div>
+
+              <button
+                type="submit"
+                className="btn-3d-royal inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl px-5 text-xs font-extrabold"
+              >
+                <Check className="h-4 w-4" />
+                <span>حفظ رابط مقال التحميل</span>
               </button>
             </form>
           </div>

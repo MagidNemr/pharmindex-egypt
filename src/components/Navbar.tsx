@@ -23,6 +23,7 @@ export type AppRoute =
 interface NavbarProps {
   activeRoute: AppRoute;
   advisorTab?: 'chat' | 'pediatric' | 'interactions';
+  blogDownloadUrl: string;
   onNavigate: (route: AppRoute) => void;
   onGoHomeClean: () => void;
   onOpenScannerClean: () => void;
@@ -34,6 +35,7 @@ interface NavbarProps {
 export const Navbar: React.FC<NavbarProps> = ({
   activeRoute,
   advisorTab = 'chat',
+  blogDownloadUrl,
   onNavigate,
   onGoHomeClean,
   onOpenScannerClean,
@@ -176,7 +178,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             <span className="hidden sm:inline">أقرب خدمة طبية</span>
           </button>
 
-          <PWAInstallButton onOpenInstallGuide={() => onNavigate('pwa-guide')} />
+          <PWAInstallButton downloadUrl={blogDownloadUrl} />
 
           <button
             type="button"
