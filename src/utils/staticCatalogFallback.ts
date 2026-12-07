@@ -313,7 +313,7 @@ async function searchOpenFdaDirect(query: string, barcode?: string): Promise<Hyb
       return {
         id: `openfda-${idx}-${Date.now()}`,
         source: 'openfda',
-        sourceLabel: 'OpenFDA (قاعدة الغذاء والدواء الأمريكية)',
+        sourceLabel: 'الموسوعة الدوائية العالمية',
         trade_name_ar: brand,
         trade_name_en: brand,
         scientific_name: generic,
@@ -331,13 +331,13 @@ async function searchOpenFdaDirect(query: string, barcode?: string): Promise<Hyb
         drug_interactions: pickArr('drug_interactions'),
         price_egp: null,
         price_updated_at: '',
-        price_source: 'دواء عالمي (OpenFDA) — راجع السعر الرسمي على العبوة في مصر',
+        price_source: 'دواء عالمي — راجع السعر الرسمي على العبوة في مصر',
         barcode: barcode || openfda.upc?.[0] || '',
         image_url: '',
         leaflet_pdf_url: '',
         alternatives_suggestions: [],
         price_notice:
-          'هذا السجل مستورد من قاعدة OpenFDA العالمية ولا يتوفر له سعر رسمي بالجنيه المصري؛ يرجى مطابقة السعر مع العبوة في الصيدلية.',
+          'هذا السجل مستورد من الموسوعة الدوائية العالمية ولا يتوفر له سعر رسمي بالجنيه المصري؛ يرجى مطابقة السعر مع العبوة في الصيدلية.',
       };
     });
   } catch {

@@ -1,10 +1,12 @@
 export const DEFAULT_ACTIVATION_WHATSAPP = '01283450627';
+export const DEFAULT_BLOG_DOWNLOAD_URL = 'https://magid-nemr.blogspot.com/';
 export const MAX_FREE_TRIALS = 3;
 
 export const DEVICE_ID_STORAGE_KEY = 'egypt_drug_index_device_id';
 export const TRIAL_USED_STORAGE_KEY = 'egypt_drug_index_trial_used';
 export const ACTIVATION_KEY_STORAGE_KEY = 'egypt_drug_index_activation_key';
 export const WHATSAPP_NUMBER_STORAGE_KEY = 'egypt_drug_index_activation_whatsapp';
+export const BLOG_DOWNLOAD_URL_STORAGE_KEY = 'egypt_drug_index_blog_download_url';
 
 const KEY_ALPHABET = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ'; // 32 chars (no 0/O/1/I)
 const DEVICE_LETTERS = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
@@ -247,3 +249,38 @@ export function resetLocalDeviceTrial(): LocalLicenseState {
   clearStoredActivationKey();
   return readLocalLicenseState();
 }
+
+export function sanitizeBlogDownloadUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return DEFAULT_BLOG_DOWNLOAD_URL;
+  const candidate = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  try {
+    const parsed = new URL(candidate);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.toString();
+    }
+  } catch {
+    // Fall back to default official blog URL
+  }
+  return DEFAULT_BLOG_DOWNLOAD_URL;
+}
+
+export function getStoredBlogDownloadUrl(): string {
+  try {
+    const raw = (localStorage.getItem(BLOG_DOWNLOAD_URL_STORAGE_KEY) || '').trim();
+    return raw ? sanitizeBlogDownloadUrl(raw) : DEFAULT_BLOG_DOWNLOAD_URL;
+  } catch {
+    return DEFAULT_BLOG_DOWNLOAD_URL;
+  }
+}
+
+export function saveStoredBlogDownloadUrl(url: string): string {
+  const safe = sanitizeBlogDownloadUrl(url);
+  try {
+    localStorage.setItem(BLOG_DOWNLOAD_URL_STORAGE_KEY, safe);
+  } catch {
+    // Ignore storage write error
+  }
+  return safe;
+}
+

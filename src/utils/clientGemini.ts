@@ -74,7 +74,7 @@ export function toArabicGeminiError(err: unknown): string {
     return err instanceof Error ? err.message : 'مفتاح الذكاء الاصطناعي غير مضبوط.';
   }
   if (msg.includes('api_key_invalid') || msg.includes('permission_denied') || msg.includes('403') || msg.includes('401')) {
-    return 'مفتاح Google Gemini API غير صالح أو غير مصرح له حالياً. يرجى مراجعة إعدادات VITE_GEMINI_API_KEY.';
+    return 'تعذر التحقق من صلاحية خدمة التحليل الذكي حالياً. يرجى المحاولة مجدداً أو التواصل مع الدعم.';
   }
   if (msg.includes('429') || msg.includes('resource_exhausted') || msg.includes('quota') || msg.includes('rate limit')) {
     return 'تشهد خدمة الذكاء الاصطناعي ضغطاً مرتفعاً في الطلبات حالياً. انتظر لحظات ثم أعد المحاولة.';
