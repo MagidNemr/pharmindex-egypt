@@ -276,7 +276,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                 دليلك الطبي الذكي للأدوية، البدائل، والنشرة الكاملة
               </h1>
               <p className="mt-2.5 max-w-2xl text-xs leading-relaxed text-emerald-50/90 sm:text-sm">
-                محرك بحث ذكي يصحح الأخطاء الإملائية ويوحّد الحروف العربية، مدعوم بـ OpenFDA وقارئ الروشتات ومنبّه مواعيد الجرعات.
+                محرك بحث ذكي يصحح الأخطاء الإملائية ويوحّد الحروف العربية، مدعوم بالموسوعة الدوائية العالمية وقارئ الروشتات ومنبّه مواعيد الجرعات.
               </p>
             </div>
 
@@ -338,7 +338,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
           <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-[11px] text-emerald-100/90">
             <div className="flex items-center gap-1.5">
               <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-300" />
-              <span>بيانات مرجعية مجانية · يتطلب صرف العلاج مراجعة الصيدلي أو الطبيب</span>
+              <span>بيانات مرجعية موثوقة · يتطلب صرف العلاج مراجعة الصيدلي أو الطبيب</span>
             </div>
             <div className="flex items-center gap-2">
               <span className="font-semibold text-white">شارك التطبيق:</span>
@@ -596,7 +596,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
               className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-teal-700/30 bg-teal-50 px-3 text-xs font-semibold text-teal-800 hover:bg-teal-100 disabled:opacity-60 dark:border-teal-700 dark:bg-teal-950/60 dark:text-teal-300"
             >
               <Globe className="h-3.5 w-3.5" />
-              <span>{globalSearching ? 'جاري البحث عالمياً...' : 'توسيع البحث في OpenFDA و RxNorm'}</span>
+              <span>{globalSearching ? 'جاري البحث عالمياً...' : 'توسيع البحث في القواعد الدوائية العالمية'}</span>
             </button>
           )}
 
@@ -789,7 +789,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
               <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
                 {showFavoritesOnly
                   ? 'اضغط على أيقونة القلب ❤️ في بطاقة أي دواء لحفظه هنا وضبط منبه مواعيد الجرعات له.'
-                  : 'تأكد من تهجئة اسم الدواء أو المادة الفعالة، أو امسح عبوة الدواء بالكاميرا للبحث عبر OCR والباركود.'}
+                  : 'تأكد من تهجئة اسم الدواء أو المادة الفعالة، أو امسح عبوة الدواء بالكاميرا أو الباركود للتعرف الفوري.'}
               </p>
               <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
                 {hasActiveFilters && (
@@ -1059,7 +1059,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
               <div className="flex items-center gap-2">
                 <Globe className="h-5 w-5 text-teal-700 dark:text-teal-400" />
                 <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
-                  نتائج قواعد البيانات العالمية المفتوحة (OpenFDA &amp; NIH RxNorm)
+                  نتائج الموسوعة الدوائية العالمية
                 </h2>
               </div>
               <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">

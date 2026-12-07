@@ -114,12 +114,12 @@ export const ActivationLockModal: React.FC<ActivationLockModalProps> = ({
                 فهرس الدواء المصري · التفعيل المرتبط بالجهاز
               </p>
               <h2 id="activation-lock-title" className="font-display mt-0.5 text-xl font-extrabold">
-                {isHardLocked ? 'انتهت المحاولات المجانية الـ 3' : 'تفعيل النسخة الكاملة على جهازك'}
+                {isHardLocked ? `انتهت التجربة المحدودة (${MAX_FREE_TRIALS} محاولات)` : 'تفعيل النسخة الكاملة على جهازك'}
               </h2>
               <p className="mt-1 text-xs leading-relaxed text-emerald-50/90">
                 {isHardLocked
-                  ? `لقد استنفدت العمليات المجانية المتاحة (${MAX_FREE_TRIALS} عمليات). فعّل التطبيق الآن لفتح التفاصيل والنشرات والمسح الذكي وفحص التعارضات مدى الحياة.`
-                  : `متبقي لك حالياً ${remainingTrials} من ${MAX_FREE_TRIALS} عمليات مجانية. يمكنك التفعيل الآن لفتح جميع الميزات بلا حدود.`}
+                  ? `لقد استنفدت محاولات التجربة المحدودة المتاحة (${MAX_FREE_TRIALS} محاولات). فعّل التطبيق الآن لفتح التفاصيل والنشرات والمسح الذكي وفحص التعارضات مدى الحياة.`
+                  : `متبقي لك حالياً ${remainingTrials} من ${MAX_FREE_TRIALS} محاولات بالتجربة المحدودة. يمكنك التفعيل الآن لفتح جميع الميزات بلا حدود.`}
               </p>
             </div>
           </div>
@@ -245,7 +245,7 @@ export const ActivationLockModal: React.FC<ActivationLockModalProps> = ({
                 onClick={onClose}
                 className="font-semibold text-teal-700 hover:underline dark:text-teal-400"
               >
-                متابعة التجربة المجانية
+                متابعة التجربة المحدودة
               </button>
             )}
           </div>

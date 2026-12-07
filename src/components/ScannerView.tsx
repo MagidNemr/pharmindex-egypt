@@ -553,7 +553,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
         <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
           <div>
             <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">
-              {mode === 'package' ? 'المسح الذكي بالكاميرا والباركود (OCR)' : 'قارئ الروشتات الذكي (AI Prescription Reader)'}
+              {mode === 'package' ? 'المسح الذكي بالكاميرا والباركود' : 'قارئ الروشتات الذكي'}
             </h1>
             <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-300">
               {mode === 'package'
@@ -832,7 +832,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
 
                     {barcodeGlobalMatches.length > 0 && (
                       <div className="space-y-2">
-                        <p className="text-[11px] font-semibold text-teal-700 dark:text-teal-400">مطابقة عالمية (OpenFDA):</p>
+                        <p className="text-[11px] font-semibold text-teal-700 dark:text-teal-400">مطابقة عالمية:</p>
                         {barcodeGlobalMatches.map((g) => (
                           <button
                             key={g.id}
@@ -866,7 +866,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
 
                     {barcodeMatches.length === 0 && barcodeGlobalMatches.length === 0 && !barcodeAiFallback && (
                       <p className="text-xs text-slate-500 dark:text-slate-400">
-                        هذا الباركود غير مسجل في القاعدة المحلية أو OpenFDA. التقط صورة وجه العبوة للتعرف عليه عبر OCR.
+                        هذا الباركود غير مسجل في القاعدة حالياً. التقط صورة واضحة لوجه العبوة للتعرف على الدواء مباشرة.
                       </p>
                     )}
                   </div>
@@ -973,7 +973,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                   <h2 className="font-display text-xl font-extrabold text-slate-900 dark:text-white">
                     {scanResult.ocrResult.detectedTradeName ||
                       scanResult.ocrResult.detectedActiveIngredient ||
-                      'نتائج التعرف على العبوة (OCR)'}
+                      'نتائج التعرف على العبوة'}
                   </h2>
                   <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                     {scanResult.ocrResult.confidenceNote}

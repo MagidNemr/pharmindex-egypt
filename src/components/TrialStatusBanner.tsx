@@ -102,11 +102,11 @@ export const TrialStatusBanner: React.FC<TrialStatusBannerProps> = ({
           >
             <Sparkles className="h-3.5 w-3.5 shrink-0" />
             {exhausted ? (
-              <span>انتهت المحاولات المجانية الـ {MAX_FREE_TRIALS} — فعّل التطبيق للمتابعة</span>
+              <span>انتهت محاولات التجربة المحدودة ({MAX_FREE_TRIALS} محاولات) — فعّل التطبيق للمتابعة</span>
             ) : (
               <span>
-                التجربة المجانية: متبقي <strong className="font-mono-num">{remainingTrials}</strong> من{' '}
-                <strong className="font-mono-num">{MAX_FREE_TRIALS}</strong> عمليات مجانية
+                التجربة المحدودة: متبقي <strong className="font-mono-num">{remainingTrials}</strong> من{' '}
+                <strong className="font-mono-num">{MAX_FREE_TRIALS}</strong> محاولات
               </span>
             )}
           </span>

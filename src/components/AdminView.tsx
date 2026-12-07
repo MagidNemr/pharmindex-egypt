@@ -1062,7 +1062,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
       {isStaticHost && (
         <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-xs leading-relaxed text-emerald-900 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-200">
-          <strong>وضع المتصفح (Static Hosting):</strong> تبويب <strong>«التفعيل والتراخيص»</strong> (توليد مفاتيح العملاء المرتبطة بكود الجهاز، إعادة ضبط التجربة، وتحديث رقم واتساب التفعيل) يعمل بالكامل في المتصفح مجاناً وبدون خادم.
+          <strong>وضع المتصفح المباشر:</strong> تبويب <strong>«التفعيل والتراخيص»</strong> (توليد مفاتيح العملاء المرتبطة بكود الجهاز، إعادة ضبط التجربة، وتحديث رقم واتساب التفعيل) يعمل بالكامل مباشرة من المتصفح.
         </div>
       )}
 
@@ -1834,7 +1834,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     إعادة ضبط عداد التجربة على جهازي
                   </h2>
                   <p className="mt-1 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                    استخدم هذه الأداة لاختبار دورة التجربة المجانية (3 محاولات) وقفل التفعيل على متصفحك الحالي وإعادة العداد إلى الصفر.
+                    استخدم هذه الأداة لاختبار دورة التجربة المحدودة (3 محاولات) وقفل التفعيل على متصفحك الحالي وإعادة العداد إلى الصفر.
                   </p>
                 </div>
               </div>
@@ -1866,7 +1866,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   onResetMyDeviceTrial();
                   setFeedback({
                     type: 'ok',
-                    text: 'تمت إعادة ضبط عداد التجربة على جهازك (3/3 محاولات مجانية) وإلغاء التفعيل المحلي للاختبار.',
+                    text: 'تمت إعادة ضبط عداد التجربة المحدودة على جهازك (3/3 محاولات) وإلغاء التفعيل المحلي للاختبار.',
                   });
                 }}
                 className="btn-3d-amber inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl px-5 text-xs font-extrabold"
@@ -1938,7 +1938,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   إعدادات تحقيق الأرباح (Google AdSense & AdMob)
                 </h2>
                 <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                  التطبيق مجاني للمستخدمين. أدخل معرفات الناشر لتفعيل المساحات الإعلانية في الموقع وملف /ads.txt وتصدير إعدادات AdMob لتطبيق Android.
+                  أدخل معرفات الناشر لتفعيل المساحات الإعلانية في الموقع وملف /ads.txt وتصدير إعدادات AdMob لتطبيق Android.
                 </p>
               </div>
             </div>

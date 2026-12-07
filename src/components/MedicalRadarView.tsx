@@ -580,7 +580,7 @@ export const MedicalRadarView: React.FC = () => {
           <div>
             <div className="inline-flex items-center gap-2 rounded-xl bg-white/15 px-3 py-1 text-xs font-bold text-emerald-100 backdrop-blur-xs">
               <MapPin className="h-3.5 w-3.5" />
-              <span>الرادار الطبي الموحد 3D · نطاق 5 كيلومترات مجاناً 100%</span>
+              <span>الرادار الطبي الموحد 3D · نطاق 5 كيلومترات</span>
             </div>
             <h1 className="font-display mt-2.5 text-xl font-extrabold sm:text-2xl">
               أقرب خدمة طبية حولك بخرائط 3D مجسمة
@@ -694,16 +694,45 @@ export const MedicalRadarView: React.FC = () => {
           </div>
         </div>
 
-        {/* Closest 20 Places Cards */}
+        {/* Closest 20 Places Cards + Comprehensive Google Maps Card */}
         <div className="space-y-3 lg:col-span-6">
+          {/* Comprehensive Google Maps Overview Card */}
+          <div className="rounded-3xl border border-emerald-200/90 bg-gradient-to-l from-emerald-50/90 via-teal-50/60 to-white p-4 shadow-[0_12px_28px_-14px_rgba(6,95,70,0.22)] sm:p-5 dark:border-emerald-800/70 dark:from-emerald-950/45 dark:via-teal-950/30 dark:to-slate-900">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0">
+                <h2 className="font-display text-sm font-extrabold text-slate-900 sm:text-base dark:text-white">
+                  عرض شامل لكافة الصيدليات والمعامل في نطاقك
+                </h2>
+                <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                  تصفح الدليل الكامل وساعات العمل والاتجاهات حول {coords.label}
+                </p>
+              </div>
+              <a
+                href={`https://www.google.com/maps/search/${encodeURIComponent(
+                  activeCategory === 'pharmacy'
+                    ? 'pharmacy'
+                    : activeCategory === 'lab'
+                    ? 'medical lab'
+                    : 'hospital'
+                )}/@${coords.lat},${coords.lng},15z`}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="btn-3d-emerald inline-flex min-h-[46px] shrink-0 items-center justify-center gap-2 rounded-2xl px-4 py-2.5 text-xs font-extrabold whitespace-nowrap"
+              >
+                <ExternalLink className="h-4 w-4 shrink-0" />
+                <span>فتح كافة النتائج القريبة على خرائط جوجل</span>
+              </a>
+            </div>
+          </div>
+
           {loadingPlaces ? (
             <div className="flex min-h-[260px] flex-col items-center justify-center gap-3 rounded-3xl border border-slate-200 bg-white p-8 text-center dark:border-slate-800 dark:bg-slate-900">
               <Loader2 className="h-8 w-8 animate-spin text-teal-700 dark:text-teal-400" />
               <p className="text-sm font-bold text-slate-800 dark:text-slate-100">
-                جاري مسح أقرب {activeTabInfo.shortLabel} في نطاق 5 كم...
+                جاري تحديد أقرب الخدمات الطبية حول موقعك...
               </p>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                يتم جلب البيانات مجاناً من OpenStreetMap وترتيبها من الأقرب للأبعد
+                يتم ترتيب النتائج تلقائياً من الأقرب للأبعد في نطاق 5 كم
               </p>
             </div>
           ) : placesError ? (
@@ -722,10 +751,10 @@ export const MedicalRadarView: React.FC = () => {
                 <a
                   href={`https://www.google.com/maps/search/${encodeURIComponent(
                     activeCategory === 'pharmacy'
-                      ? 'صيدلية'
+                      ? 'pharmacy'
                       : activeCategory === 'lab'
-                      ? 'معمل تحاليل'
-                      : 'مستشفى'
+                      ? 'medical lab'
+                      : 'hospital'
                   )}/@${coords.lat},${coords.lng},15z`}
                   target="_blank"
                   rel="noopener noreferrer"
@@ -740,10 +769,10 @@ export const MedicalRadarView: React.FC = () => {
             <div className="rounded-3xl border border-slate-200 bg-white p-8 text-center dark:border-slate-800 dark:bg-slate-900">
               <MapPin className="mx-auto h-9 w-9 text-slate-300 dark:text-slate-600" />
               <p className="mt-3 text-sm font-bold text-slate-800 dark:text-white">
-                لم يتم العثور على أماكن مسجلة في هذا النطاق على الخريطة المفتوحة.
+                لم يتم العثور على أماكن مسجلة في هذا النطاق.
               </p>
               <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                جرّب اختيار مدينة أخرى من الأعلى أو تفعيل الـ GPS لتحديد موقع أدق.
+                جرّب اختيار مدينة أخرى من الأعلى أو استخدام زر العرض الشامل على خرائط جوجل.
               </p>
             </div>
           ) : (
