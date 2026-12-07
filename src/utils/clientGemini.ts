@@ -4,6 +4,8 @@ import type {
   DrugInteractionResult,
   DrugLeafletData,
   HybridDrugRecord,
+  LabAnalysisResult,
+  LabResultStatus,
   OcrScanResult,
   PrescriptionExtractedMed,
 } from '../types.ts';
@@ -703,3 +705,119 @@ export async function generateDrugLeafletClient(params: {
     cachedAt: new Date().toISOString(),
   };
 }
+
+export async function analyzeLabReportClient(
+  base64Data: string,
+  mimeType: string
+): Promise<LabAnalysisResult> {
+  const ai = getClientAi();
+  const cleanBase64 = base64Data.includes(',') ? base64Data.split(',')[1] : base64Data;
+
+  const response = await generateContentWithResilience(ai, {
+    contents: {
+      parts: [
+        {
+          inlineData: {
+            mimeType: mimeType || 'image/jpeg',
+            data: cleanBase64,
+          },
+        },
+        {
+          text: `أنت مساعد طبي تثقيفي دقيق متخصص في قراءة وترتيب أوراق نتائج التحاليل الطبية (Lab Reports) باللغة العربية.
+اقرأ صورة ورقة التحاليل الطبية المرفقة بدقة تامة والتزم بالقواعد الصارمة التالية دون أي استثناء:
+1. استخرج فقط التحاليل الظاهرة فعلياً في الورقة (لا تخترع أو تضف أي تحليل غير مكتوب في الصورة).
+2. لكل تحليل ظاهر استخرج:
+   - testName: اسم التحليل كما يظهر بالورقة (مع إمكانية توضيح اسمه العربي بين قوسين مثل: Hemoglobin (الهيموجلوبين)).
+   - resultValue: قيمة النتيجة الرقمية أو النصية الظاهرة بالضبط.
+   - unit: وحدة القياس المطبوعة (أو سلسلة فارغة إذا لم تظهر).
+   - printedReferenceRange: المعدل الطبيعي (Reference Range) كما هو مطبوع حرفياً في الورقة. مهم جداً: إذا لم يكن المعدل الطبيعي مطبوعاً في الورقة أمام التحليل، اكتب حرفياً "غير مطبوع بالورقة" ولا تخترع معدلاً من عندك أبداً.
+   - status: قيمة واحدة فقط من القيم التالية بناءً على مقارنة النتيجة بالمعدل المطبوع في الورقة فقط:
+     * "normal" إذا كانت النتيجة تقع ضمن المعدل الطبيعي المطبوع بالورقة.
+     * "abnormal" إذا كانت النتيجة أعلى أو أقل من المعدل الطبيعي المطبوع بالورقة.
+     * "unknown" إذا لم يكن المعدل الطبيعي مطبوعاً أو كانت القيمة غير رقمية أو غير واضحة.
+   - statusLabelAr: عنوان عربي واضح للحالة: "ضمن المعدل الطبيعي" أو "أعلى أو أقل من المعدل الطبيعي" أو "راجع المعدل مع الطبيب".
+   - simpleBodyFunctionAr: شرح علمي مبسط ومحايد باللغة العربية يوضح وظيفة هذا التحليل أو العنصر في الجسم فقط (في سطر أو سطرين).
+3. قواعد السلامة الطبية (إلزامية):
+   - يُمنع منعاً باتاً تشخيص أي مرض أو ذكر اسم مرض محتمل للمستخدم.
+   - يُمنع منعاً باتاً اقتراح أو وصف أي دواء أو مكمل غذائي أو جرعة علاجية.
+   - حافظ على نبرة علمية تثقيفية هادئة ووجّه دائماً لمراجعة الطبيب المعالج لتفسير النتائج.`,
+        },
+      ],
+    },
+    config: {
+      responseMimeType: 'application/json',
+      responseSchema: {
+        type: Type.OBJECT,
+        properties: {
+          reportTitleAr: { type: Type.STRING },
+          sampleDate: { type: Type.STRING },
+          confidenceNote: { type: Type.STRING },
+          safetyNoticeAr: { type: Type.STRING },
+          tests: {
+            type: Type.ARRAY,
+            items: {
+              type: Type.OBJECT,
+              properties: {
+                testName: { type: Type.STRING },
+                resultValue: { type: Type.STRING },
+                unit: { type: Type.STRING },
+                printedReferenceRange: { type: Type.STRING },
+                status: { type: Type.STRING },
+                statusLabelAr: { type: Type.STRING },
+                simpleBodyFunctionAr: { type: Type.STRING },
+              },
+              required: [
+                'testName',
+                'resultValue',
+                'printedReferenceRange',
+                'status',
+                'statusLabelAr',
+                'simpleBodyFunctionAr',
+              ],
+            },
+          },
+        },
+        required: ['reportTitleAr', 'tests', 'safetyNoticeAr', 'confidenceNote'],
+      },
+    },
+  });
+
+  const parsed = JSON.parse((response.text ?? '{}').trim()) as Partial<LabAnalysisResult>;
+  const validStatuses = new Set<LabResultStatus>(['normal', 'abnormal', 'unknown']);
+
+  const tests = Array.isArray(parsed.tests)
+    ? parsed.tests.slice(0, 40).map((t) => {
+        const printedRange = (t.printedReferenceRange || '').trim() || 'غير مطبوع بالورقة';
+        const rawStatus = typeof t.status === 'string' && validStatuses.has(t.status as LabResultStatus)
+          ? (t.status as LabResultStatus)
+          : 'unknown';
+        const status: LabResultStatus = printedRange === 'غير مطبوع بالورقة' ? 'unknown' : rawStatus;
+        const statusLabelAr =
+          status === 'normal'
+            ? 'ضمن المعدل الطبيعي'
+            : status === 'abnormal'
+            ? 'أعلى أو أقل من المعدل الطبيعي'
+            : 'راجع المعدل مع الطبيب';
+        return {
+          testName: (t.testName || '').trim() || 'تحليل غير مسمى',
+          resultValue: (t.resultValue || '').trim() || '—',
+          unit: (t.unit || '').trim(),
+          printedReferenceRange: printedRange,
+          status,
+          statusLabelAr,
+          simpleBodyFunctionAr:
+            (t.simpleBodyFunctionAr || '').trim() || 'مؤشر مخبري يُقيّمه الطبيب المعالج وفقاً للحالة السريرية.',
+        };
+      })
+    : [];
+
+  return {
+    reportTitleAr: (parsed.reportTitleAr || '').trim() || 'تقرير تحاليل طبية',
+    sampleDate: (parsed.sampleDate || '').trim(),
+    tests,
+    confidenceNote: (parsed.confidenceNote || '').trim() || 'تمت قراءة البنود الظاهرة في ورقة التحليل بنجاح.',
+    safetyNoticeAr:
+      'تنبيه طبي هام: هذه القراءة آلية لتنظيم وشرح وظيفة التحاليل فقط، ولا تُعد تشخيصاً طبياً أو وصفة علاجية. يجب عرض النتائج على الطبيب المعالج لتقييمها ضمن حالتك الصحية الكاملة.',
+  };
+}
+
