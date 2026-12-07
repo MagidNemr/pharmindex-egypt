@@ -4,6 +4,7 @@ import {
   AlertCircle,
   Clock,
   Crosshair,
+  ExternalLink,
   FlaskConical,
   Hospital,
   Loader2,
@@ -36,7 +37,12 @@ const EGYPT_CITIES: CityPreset[] = [
 const OVERPASS_ENDPOINTS = [
   'https://overpass-api.de/api/interpreter',
   'https://overpass.kumi.systems/api/interpreter',
+  'https://maps.mail.ru/osm/tools/overpass/api/interpreter',
+  'https://overpass.private.coffee/api/interpreter',
 ];
+
+const OVERPASS_BUSY_MESSAGE =
+  'خادم الخرائط مزدحم حالياً، اضغط إعادة المحاولة أو افتح الخريطة مباشرة';
 
 const VECTOR_3D_STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty';
 
@@ -158,31 +164,43 @@ async function queryOverpass(
   radiusMeters: number
 ): Promise<OverpassElement[]> {
   const ql = buildOverpassQuery(category, lat, lng, radiusMeters);
-  let lastError: Error | null = null;
 
   for (const endpoint of OVERPASS_ENDPOINTS) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 14000);
     try {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 16000);
       const res = await fetch(endpoint, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8' },
+        headers: {
+          Accept: 'application/json',
+          'Content-Type': 'application/x-www-form-urlencoded;charset=UTF-8',
+        },
         body: `data=${encodeURIComponent(ql)}`,
         signal: controller.signal,
       });
-      clearTimeout(timer);
 
       if (!res.ok) {
-        throw new Error(`Overpass status ${res.status}`);
+        continue;
       }
-      const data = (await res.json()) as { elements?: OverpassElement[] };
-      return Array.isArray(data.elements) ? data.elements : [];
-    } catch (err) {
-      lastError = err instanceof Error ? err : new Error('تعذر جلب بيانات الخريطة');
+
+      const rawText = (await res.text()).trim();
+      if (!rawText.startsWith('{')) {
+        continue;
+      }
+
+      const data = JSON.parse(rawText) as { elements?: OverpassElement[] };
+      if (!Array.isArray(data.elements)) {
+        continue;
+      }
+      return data.elements;
+    } catch {
+      // Automatically try the next Overpass mirror if timeout, network error, or invalid payload occurs
+    } finally {
+      clearTimeout(timer);
     }
   }
 
-  throw lastError || new Error('تعذر الاتصال بخدمة الخرائط المجانية حالياً.');
+  throw new Error(OVERPASS_BUSY_MESSAGE);
 }
 
 function parsePlaces(
@@ -335,9 +353,7 @@ export const MedicalRadarView: React.FC = () => {
         setPlaces(parsed);
         setSelectedPlaceId(parsed[0]?.id || null);
       } catch (err) {
-        setPlacesError(
-          err instanceof Error ? err.message : 'تعذر تحميل البيانات من خريطة OpenStreetMap. حاول التحديث بعد لحظات.'
-        );
+        setPlacesError(err instanceof Error && err.message ? err.message : OVERPASS_BUSY_MESSAGE);
       } finally {
         setLoadingPlaces(false);
       }
@@ -693,15 +709,32 @@ export const MedicalRadarView: React.FC = () => {
           ) : placesError ? (
             <div className="rounded-3xl border border-rose-200 bg-rose-50 p-6 text-center dark:border-rose-900/60 dark:bg-rose-950/40">
               <AlertCircle className="mx-auto h-8 w-8 text-rose-600 dark:text-rose-400" />
-              <p className="mt-2 text-sm font-bold text-rose-900 dark:text-rose-200">{placesError}</p>
-              <button
-                type="button"
-                onClick={() => void loadPlaces(activeCategory, coords.lat, coords.lng, true)}
-                className="mt-4 inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-rose-600 px-5 py-2 text-xs font-bold text-white shadow-md transition-all hover:bg-rose-700 active:scale-95"
-              >
-                <RefreshCw className="h-4 w-4" />
-                <span>إعادة المحاولة</span>
-              </button>
+              <p className="mt-2.5 text-sm font-extrabold text-rose-900 dark:text-rose-200">{placesError}</p>
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => void loadPlaces(activeCategory, coords.lat, coords.lng, true)}
+                  className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-rose-600 px-5 py-2 text-xs font-extrabold text-white shadow-md transition-all hover:bg-rose-700 active:scale-95"
+                >
+                  <RefreshCw className="h-4 w-4" />
+                  <span>إعادة المحاولة</span>
+                </button>
+                <a
+                  href={`https://www.google.com/maps/search/${encodeURIComponent(
+                    activeCategory === 'pharmacy'
+                      ? 'صيدلية'
+                      : activeCategory === 'lab'
+                      ? 'معمل تحاليل'
+                      : 'مستشفى'
+                  )}/@${coords.lat},${coords.lng},15z`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn-3d-emerald inline-flex min-h-[44px] items-center gap-2 rounded-xl px-5 py-2 text-xs font-extrabold"
+                >
+                  <ExternalLink className="h-4 w-4" />
+                  <span>فتح الخريطة مباشرة (Google Maps)</span>
+                </a>
+              </div>
             </div>
           ) : places.length === 0 ? (
             <div className="rounded-3xl border border-slate-200 bg-white p-8 text-center dark:border-slate-800 dark:bg-slate-900">
