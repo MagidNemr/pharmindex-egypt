@@ -243,3 +243,38 @@ export interface LicenseSettings {
   updated_at: string;
 }
 
+export type RadarCategory = 'pharmacy' | 'lab' | 'hospital';
+
+export interface MedicalPlace {
+  id: string;
+  category: RadarCategory;
+  name: string;
+  lat: number;
+  lng: number;
+  distanceMeters: number;
+  walkMinutes: number;
+  phone: string;
+  whatsapp: string;
+  address: string;
+  openingHours: string;
+}
+
+export type LabResultStatus = 'normal' | 'abnormal' | 'unknown';
+
+export interface LabTestRow {
+  testName: string;
+  resultValue: string;
+  unit: string;
+  printedReferenceRange: string;
+  status: LabResultStatus;
+  statusLabelAr: string;
+  simpleBodyFunctionAr: string;
+}
+
+export interface LabAnalysisResult {
+  reportTitleAr: string;
+  sampleDate: string;
+  tests: LabTestRow[];
+  safetyNoticeAr: string;
+  confidenceNote: string;
+}

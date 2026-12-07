@@ -7,6 +7,7 @@ import {
   CheckCircle2,
   ExternalLink,
   FileText,
+  FlaskConical,
   Heart,
   HelpCircle,
   Home,
@@ -26,6 +27,8 @@ import { AdminView } from './components/AdminView.tsx';
 import { AdvisorView } from './components/AdvisorView.tsx';
 import { CatalogView } from './components/CatalogView.tsx';
 import { DrugDetailView } from './components/DrugDetailView.tsx';
+import { LabReaderView } from './components/LabReaderView.tsx';
+import { MedicalRadarView } from './components/MedicalRadarView.tsx';
 import { Navbar, type AppRoute } from './components/Navbar.tsx';
 import { OfflineIndicator } from './components/OfflineIndicator.tsx';
 import { PWABuilderGuideView } from './components/PWABuilderGuideView.tsx';
@@ -531,6 +534,8 @@ export default function App() {
               setAdvisorInitialTab('interactions');
               handleNavigate('advisor');
             }}
+            onOpenLabReader={() => handleNavigate('lab-reader')}
+            onOpenMedicalRadar={() => handleNavigate('radar')}
             onOpenPwaGuide={() => handleNavigate('pwa-guide')}
             onResetFilters={() => {
               setSearchQuery('');
@@ -597,6 +602,15 @@ export default function App() {
             onClearFocusedDrug={() => setAdvisorDrug(null)}
             onSelectDrug={openDrugDetail}
             onBeforeCheckInteraction={consumeTrialOperation}
+          />
+        )}
+
+        {route === 'radar' && <MedicalRadarView />}
+
+        {route === 'lab-reader' && (
+          <LabReaderView
+            onBeforeScan={consumeTrialOperation}
+            onOpenRadarLabs={() => handleNavigate('radar')}
           />
         )}
 
@@ -731,9 +745,9 @@ export default function App() {
         <div
           role="alertdialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-3 sm:p-4 backdrop-blur-xs"
         >
-          <div className="w-full max-w-md rounded-2xl border border-amber-300 bg-white p-6 shadow-2xl dark:border-amber-700 dark:bg-slate-900">
+          <div className="w-[94vw] max-w-md mx-auto overflow-x-hidden rounded-2xl border border-amber-300 bg-white p-5 sm:p-6 shadow-2xl dark:border-amber-700 dark:bg-slate-900">
             <div className="flex items-center gap-3">
               <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-amber-100 text-amber-700 dark:bg-amber-950 dark:text-amber-300">
                 <BellRing className="h-6 w-6 animate-bounce" />
@@ -782,9 +796,9 @@ export default function App() {
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-3 sm:p-4 backdrop-blur-xs"
         >
-          <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
+          <div className="w-[94vw] max-w-lg mx-auto max-h-[90vh] overflow-y-auto overflow-x-hidden rounded-2xl border border-slate-200 bg-white p-5 sm:p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3 dark:border-slate-800">
               <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
                 {legalModal === 'privacy'
@@ -888,7 +902,7 @@ export default function App() {
             role="dialog"
             aria-modal="true"
             aria-label="قائمة المزيد والأدوات الطبية"
-            className="absolute bottom-[68px] left-0 right-0 max-h-[82vh] overflow-y-auto rounded-t-3xl border-t border-slate-200 bg-white p-5 shadow-2xl dark:border-slate-800 dark:bg-slate-900"
+            className="absolute bottom-[88px] left-3 right-3 mx-auto max-w-lg max-h-[78vh] overflow-y-auto rounded-3xl border border-white/60 bg-white/95 p-5 shadow-[0_24px_60px_-14px_rgba(2,44,34,0.4)] backdrop-blur-xl dark:border-slate-700/80 dark:bg-slate-900/95"
           >
             <div className="mx-auto mb-3 h-1.5 w-12 rounded-full bg-slate-300 dark:bg-slate-700" />
             <div className="flex items-center justify-between border-b border-slate-100 pb-3 dark:border-slate-800">
@@ -929,21 +943,56 @@ export default function App() {
             </div>
 
             <div className="mt-4 grid grid-cols-2 gap-2.5">
-              <a
-                href={`https://www.google.com/maps/search/?api=1&query=${encodeURIComponent('أقرب صيدلية مفتوحة مني')}`}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={() => setShowMobileMoreDrawer(false)}
-                className="flex items-center gap-2.5 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3 text-right transition-transform active:scale-[0.98] dark:border-emerald-900/60 dark:bg-emerald-950/30"
+              <button
+                type="button"
+                onClick={openFavoritesView}
+                className="col-span-2 flex items-center justify-between gap-2.5 rounded-2xl border border-rose-200 bg-rose-50/80 p-3 text-right transition-transform active:scale-95 dark:border-rose-900/60 dark:bg-rose-950/35"
+              >
+                <div className="flex items-center gap-2.5">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-rose-600 text-white shadow-xs">
+                    <Heart className={`h-5 w-5 ${favoriteIds.length > 0 ? 'fill-current' : ''}`} />
+                  </span>
+                  <div>
+                    <p className="font-display text-xs font-extrabold text-slate-900 dark:text-white">
+                      قائمة أدويتي المحفوظة ومنبه الجرعات
+                    </p>
+                    <p className="text-[10px] text-rose-700 dark:text-rose-300">
+                      الوصول السريع للأدوية المفضلة وجدولة المنبه
+                    </p>
+                  </div>
+                </div>
+                <span className="font-mono-num rounded-xl bg-white px-2.5 py-1 text-xs font-extrabold text-rose-700 shadow-xs dark:bg-slate-900 dark:text-rose-300">
+                  {favoriteIds.length}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleNavigate('radar')}
+                className="flex items-center gap-2.5 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-3 text-right transition-transform active:scale-95 dark:border-emerald-900/60 dark:bg-emerald-950/30"
               >
                 <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white shadow-xs">
                   <MapPin className="h-5 w-5" />
                 </span>
                 <div>
-                  <p className="font-display text-xs font-extrabold text-slate-900 dark:text-white">أقرب صيدلية مني</p>
-                  <p className="text-[10px] text-emerald-700 dark:text-emerald-300">خرائط جوجل</p>
+                  <p className="font-display text-xs font-extrabold text-slate-900 dark:text-white">أقرب خدمة طبية</p>
+                  <p className="text-[10px] text-emerald-700 dark:text-emerald-300">صيدليات · معامل · مستشفيات</p>
                 </div>
-              </a>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleNavigate('lab-reader')}
+                className="flex items-center gap-2.5 rounded-2xl border border-cyan-200 bg-cyan-50/70 p-3 text-right transition-transform active:scale-[0.98] dark:border-cyan-900/60 dark:bg-cyan-950/30"
+              >
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-cyan-600 text-white shadow-xs">
+                  <FlaskConical className="h-5 w-5" />
+                </span>
+                <div>
+                  <p className="font-display text-xs font-extrabold text-slate-900 dark:text-white">قارئ التحاليل</p>
+                  <p className="text-[10px] text-cyan-700 dark:text-cyan-300">قراءة وشرح النتائج</p>
+                </div>
+              </button>
 
               <button
                 type="button"
@@ -1080,25 +1129,22 @@ export default function App() {
         </div>
       )}
 
-      {/* Native Android 5-Tab Bottom Navigation Bar */}
+      {/* Floating Glass Bottom Bar (5 Clear, Legible Touch Destinations) */}
       <nav
         aria-label="التنقل السريع للجوال"
-        className="no-print fixed bottom-0 left-0 right-0 z-40 grid h-[68px] grid-cols-5 border-t border-slate-200/90 bg-white/95 shadow-[0_-6px_24px_-12px_rgba(15,23,42,0.18)] backdrop-blur-lg md:hidden dark:border-slate-800 dark:bg-slate-950/95"
+        className="no-print fixed bottom-3 left-3 right-3 z-40 mx-auto grid h-[66px] max-w-lg grid-cols-5 items-center rounded-2xl border border-white/70 bg-white/82 px-1 shadow-[0_16px_40px_-10px_rgba(2,44,34,0.34),0_4px_14px_-2px_rgba(15,23,42,0.12),inset_0_1px_0_rgba(255,255,255,0.9)] backdrop-blur-xl md:hidden dark:border-slate-700/80 dark:bg-slate-900/85 dark:shadow-[0_16px_40px_-10px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.08)]"
       >
         <button
           type="button"
           onClick={() => handleNavigate('catalog')}
-          className={`relative flex min-h-[44px] flex-col items-center justify-center gap-1 transition-colors ${
+          className={`relative flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-xl px-1 transition-all duration-150 active:scale-95 ${
             (route === 'catalog' || route === 'detail') && !showFavoritesOnly && !showMobileMoreDrawer
-              ? 'font-extrabold text-teal-700 dark:text-teal-400'
-              : 'text-slate-500 dark:text-slate-400'
+              ? 'bg-teal-50/95 font-extrabold text-teal-800 shadow-xs dark:bg-teal-950/70 dark:text-teal-300'
+              : 'text-slate-600 dark:text-slate-300'
           }`}
         >
-          {(route === 'catalog' || route === 'detail') && !showFavoritesOnly && !showMobileMoreDrawer && (
-            <span className="absolute top-0 h-0.5 w-8 rounded-b-full bg-teal-600 dark:bg-teal-400" />
-          )}
-          <Home className="h-5 w-5" />
-          <span className="text-[11px]">الرئيسية</span>
+          <Home className="h-5 w-5 shrink-0" />
+          <span className="text-[11px] leading-none whitespace-nowrap">الرئيسية</span>
         </button>
 
         <button
@@ -1107,44 +1153,27 @@ export default function App() {
             setScannerInitialMode('package');
             handleNavigate('scanner');
           }}
-          className={`relative flex min-h-[44px] flex-col items-center justify-center gap-1 transition-colors ${
+          className={`relative flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-xl px-1 transition-all duration-150 active:scale-95 ${
             route === 'scanner' && !showMobileMoreDrawer
-              ? 'font-extrabold text-teal-700 dark:text-teal-400'
-              : 'text-slate-500 dark:text-slate-400'
+              ? 'bg-teal-50/95 font-extrabold text-teal-800 shadow-xs dark:bg-teal-950/70 dark:text-teal-300'
+              : 'text-slate-600 dark:text-slate-300'
           }`}
         >
-          {route === 'scanner' && !showMobileMoreDrawer && (
-            <span className="absolute top-0 h-0.5 w-8 rounded-b-full bg-teal-600 dark:bg-teal-400" />
-          )}
-          <Camera className="h-5 w-5" />
-          <span className="text-[11px]">المسح الذكي</span>
+          <Camera className="h-5 w-5 shrink-0" />
+          <span className="text-[11px] leading-none whitespace-nowrap">المسح الذكي</span>
         </button>
 
         <button
           type="button"
-          onClick={openFavoritesView}
-          className={`relative flex min-h-[44px] flex-col items-center justify-center gap-1 transition-colors ${
-            route === 'catalog' && showFavoritesOnly && !showMobileMoreDrawer
-              ? 'font-extrabold text-rose-600 dark:text-rose-400'
-              : 'text-slate-500 dark:text-slate-400'
+          onClick={() => handleNavigate('radar')}
+          className={`relative -mt-3 flex min-h-[54px] flex-col items-center justify-center gap-0.5 rounded-2xl px-1.5 py-1.5 transition-all duration-150 active:scale-95 ${
+            route === 'radar' && !showMobileMoreDrawer
+              ? 'btn-3d-royal text-white'
+              : 'btn-3d-emerald text-white'
           }`}
         >
-          {route === 'catalog' && showFavoritesOnly && !showMobileMoreDrawer && (
-            <span className="absolute top-0 h-0.5 w-8 rounded-b-full bg-rose-600 dark:bg-rose-400" />
-          )}
-          <div className="relative">
-            <Heart
-              className={`h-5 w-5 ${
-                route === 'catalog' && showFavoritesOnly && !showMobileMoreDrawer ? 'fill-current' : ''
-              }`}
-            />
-            {favoriteIds.length > 0 && (
-              <span className="font-mono-num absolute -left-2.5 -top-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-amber-500 px-1 text-[9px] font-extrabold text-slate-950 ring-2 ring-white dark:ring-slate-950">
-                {favoriteIds.length > 9 ? '+9' : favoriteIds.length}
-              </span>
-            )}
-          </div>
-          <span className="text-[11px]">أدويتي</span>
+          <MapPin className="h-5 w-5 shrink-0" />
+          <span className="text-[10px] font-extrabold leading-tight whitespace-nowrap">أقرب خدمة طبية</span>
         </button>
 
         <button
@@ -1153,33 +1182,38 @@ export default function App() {
             setAdvisorInitialTab('chat');
             handleNavigate('advisor');
           }}
-          className={`relative flex min-h-[44px] flex-col items-center justify-center gap-1 transition-colors ${
+          className={`relative flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-xl px-1 transition-all duration-150 active:scale-95 ${
             route === 'advisor' && !showMobileMoreDrawer
-              ? 'font-extrabold text-teal-700 dark:text-teal-400'
-              : 'text-slate-500 dark:text-slate-400'
+              ? 'bg-teal-50/95 font-extrabold text-teal-800 shadow-xs dark:bg-teal-950/70 dark:text-teal-300'
+              : 'text-slate-600 dark:text-slate-300'
           }`}
         >
-          {route === 'advisor' && !showMobileMoreDrawer && (
-            <span className="absolute top-0 h-0.5 w-8 rounded-b-full bg-teal-600 dark:bg-teal-400" />
-          )}
-          <Bot className="h-5 w-5" />
-          <span className="text-[11px]">المستشار</span>
+          <Bot className="h-5 w-5 shrink-0" />
+          <span className="text-[11px] leading-none whitespace-nowrap">المستشار</span>
         </button>
 
         <button
           type="button"
           onClick={() => setShowMobileMoreDrawer((o) => !o)}
-          className={`relative flex min-h-[44px] flex-col items-center justify-center gap-1 transition-colors ${
-            showMobileMoreDrawer || route === 'admin' || route === 'pwa-guide'
-              ? 'font-extrabold text-teal-700 dark:text-teal-400'
-              : 'text-slate-500 dark:text-slate-400'
+          className={`relative flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-xl px-1 transition-all duration-150 active:scale-95 ${
+            showMobileMoreDrawer ||
+            route === 'admin' ||
+            route === 'pwa-guide' ||
+            route === 'lab-reader' ||
+            (route === 'catalog' && showFavoritesOnly)
+              ? 'bg-teal-50/95 font-extrabold text-teal-800 shadow-xs dark:bg-teal-950/70 dark:text-teal-300'
+              : 'text-slate-600 dark:text-slate-300'
           }`}
         >
-          {(showMobileMoreDrawer || route === 'admin' || route === 'pwa-guide') && (
-            <span className="absolute top-0 h-0.5 w-8 rounded-b-full bg-teal-600 dark:bg-teal-400" />
-          )}
-          <LayoutGrid className="h-5 w-5" />
-          <span className="text-[11px]">المزيد</span>
+          <div className="relative">
+            <LayoutGrid className="h-5 w-5 shrink-0" />
+            {favoriteIds.length > 0 && (
+              <span className="font-mono-num absolute -left-2 -top-1.5 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-amber-400 px-1 text-[9px] font-extrabold text-slate-950 ring-1 ring-white dark:ring-slate-900">
+                {favoriteIds.length > 9 ? '+9' : favoriteIds.length}
+              </span>
+            )}
+          </div>
+          <span className="text-[11px] leading-none whitespace-nowrap">المزيد</span>
         </button>
       </nav>
 

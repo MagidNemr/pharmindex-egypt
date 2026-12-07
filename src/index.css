@@ -1,7 +1,14 @@
 @import "tailwindcss";
+@import "maplibre-gl/dist/maplibre-gl.css";
 @custom-variant dark (&:where(.dark, .dark *));
 
 @layer base {
+  html,
+  body {
+    overflow-x: hidden;
+    max-width: 100%;
+  }
+
   html {
     font-family: "IBM Plex Sans Arabic", system-ui, -apple-system, sans-serif;
     scroll-behavior: smooth;
@@ -14,6 +21,33 @@
   .font-mono-num {
     font-family: "JetBrains Mono", monospace;
     font-variant-numeric: tabular-nums;
+  }
+
+  .maplibregl-map {
+    direction: ltr;
+    font-family: "IBM Plex Sans Arabic", system-ui, -apple-system, sans-serif;
+  }
+}
+
+@layer components {
+  .btn-3d-emerald {
+    @apply bg-gradient-to-b from-emerald-500 via-teal-600 to-emerald-800 text-white border border-emerald-400/50 shadow-[0_8px_20px_-4px_rgba(6,95,70,0.48),inset_0_1px_0_rgba(255,255,255,0.28)] transition-all duration-150 hover:-translate-y-0.5 hover:from-emerald-400 hover:to-emerald-700 hover:shadow-[0_14px_26px_-4px_rgba(6,95,70,0.58),inset_0_1px_0_rgba(255,255,255,0.35)] active:translate-y-0 active:scale-95;
+  }
+
+  .btn-3d-royal {
+    @apply bg-gradient-to-b from-[#0f766e] via-[#065f46] to-[#022c22] text-white border border-teal-400/40 shadow-[0_10px_24px_-6px_rgba(2,44,34,0.55),inset_0_1px_0_rgba(255,255,255,0.22)] transition-all duration-150 hover:-translate-y-0.5 hover:from-[#14b8a6] hover:via-[#0f766e] hover:to-[#064e3b] hover:shadow-[0_16px_30px_-6px_rgba(2,44,34,0.65),inset_0_1px_0_rgba(255,255,255,0.3)] active:translate-y-0 active:scale-95;
+  }
+
+  .btn-3d-amber {
+    @apply bg-gradient-to-b from-amber-400 via-amber-500 to-amber-600 text-slate-950 border border-amber-300/70 shadow-[0_8px_18px_-4px_rgba(217,119,6,0.42),inset_0_1px_0_rgba(255,255,255,0.45)] transition-all duration-150 hover:-translate-y-0.5 hover:from-amber-300 hover:to-amber-500 active:translate-y-0 active:scale-95;
+  }
+
+  .btn-3d-glass {
+    @apply border border-slate-200/90 bg-white/95 text-slate-800 shadow-[0_6px_16px_-4px_rgba(15,23,42,0.12),inset_0_1px_0_rgba(255,255,255,0.9)] backdrop-blur-md transition-all duration-150 hover:-translate-y-0.5 hover:border-teal-400 hover:bg-white hover:shadow-[0_10px_22px_-4px_rgba(13,148,136,0.2)] active:translate-y-0 active:scale-95 dark:border-slate-700 dark:bg-slate-800/95 dark:text-slate-100 dark:shadow-[0_6px_16px_-4px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.08)] dark:hover:border-teal-500;
+  }
+
+  .card-tactile {
+    @apply border border-slate-200/90 bg-white/95 shadow-[0_10px_28px_-10px_rgba(15,23,42,0.1),0_2px_6px_-2px_rgba(15,23,42,0.05),inset_0_1px_0_rgba(255,255,255,0.9)] transition-all duration-200 hover:-translate-y-1 hover:shadow-[0_20px_38px_-12px_rgba(6,95,70,0.22)] active:scale-95 dark:border-slate-800 dark:bg-slate-900/95 dark:shadow-[0_12px_28px_-10px_rgba(0,0,0,0.5)];
   }
 }
 
