@@ -76,21 +76,21 @@ export const UserGuideModal: React.FC<UserGuideModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label="دليل الاستخدام والتفعيل التفاعلي"
-      className="no-print fixed inset-0 z-50 flex items-center justify-center bg-slate-950/75 p-3 sm:p-4 backdrop-blur-sm"
+      className="no-print fixed inset-0 z-50 flex items-center justify-center overflow-y-auto overflow-x-hidden bg-slate-950/75 p-3 backdrop-blur-sm"
     >
-      <div className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border border-teal-200/80 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+      <div className="mx-auto flex max-h-[90vh] w-[94vw] max-w-xl flex-col overflow-hidden overflow-x-hidden rounded-3xl border border-teal-200/80 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
         {/* Top Medical Gradient Header */}
-        <div className="relative flex items-center justify-between gap-3 bg-gradient-to-l from-teal-900 via-emerald-800 to-teal-700 px-5 py-4 text-white sm:px-6">
-          <div className="flex items-center gap-3">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-white/15 ring-1 ring-white/25 backdrop-blur-xs">
-              <HelpCircle className="h-6 w-6 text-emerald-200" />
+        <div className="relative flex items-center justify-between gap-2.5 bg-gradient-to-l from-teal-900 via-emerald-800 to-teal-700 px-4 py-4 text-white sm:px-6">
+          <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-white/15 ring-1 ring-white/25 backdrop-blur-xs sm:h-11 sm:w-11">
+              <HelpCircle className="h-5 w-5 text-emerald-200 sm:h-6 sm:w-6" />
             </div>
-            <div>
-              <h2 className="font-display text-base font-extrabold sm:text-lg">
+            <div className="min-w-0">
+              <h2 className="font-display text-sm font-extrabold sm:text-lg">
                 دليل الاستخدام والتفعيل التفاعلي
               </h2>
               <p className="text-[11px] text-emerald-100/90">
-                فهرس الدواء المصري · شرح المميزات وطريقة التفعيل مدى الحياة
+                فهرس الدواء المصري · شرح المميزات والتفعيل مدى الحياة
               </p>
             </div>
           </div>
@@ -99,51 +99,51 @@ export const UserGuideModal: React.FC<UserGuideModalProps> = ({
             type="button"
             onClick={onClose}
             aria-label="إغلاق الدليل"
-            className="rounded-xl bg-white/15 p-2 text-white transition-colors hover:bg-white/25"
+            className="shrink-0 rounded-xl bg-white/15 p-2 text-white transition-colors hover:bg-white/25"
           >
             <X className="h-5 w-5" />
           </button>
         </div>
 
-     {/* 3 Clear Interactive Section Tabs */}
-        <div className="border-b border-slate-200 bg-slate-50/90 px-3 py-2.5 sm:px-6 dark:border-slate-800 dark:bg-slate-950/70">
-          <div className="grid grid-cols-3 gap-1.5">
+        {/* 3 Clear Interactive Section Tabs (full labels without truncation on mobile) */}
+        <div className="border-b border-slate-200 bg-slate-50/90 px-3 py-2.5 sm:px-6 sm:py-3 dark:border-slate-800 dark:bg-slate-950/70">
+          <div className="grid grid-cols-3 gap-1.5 text-xs">
             <button
               type="button"
               onClick={() => setActiveTab('usage')}
-              className={`flex items-center justify-center gap-1 rounded-xl px-1.5 py-2 text-[11px] font-extrabold transition-all sm:text-xs ${
+              className={`flex min-h-[40px] items-center justify-center gap-1 rounded-xl px-1.5 py-2 text-center text-[11px] font-extrabold leading-tight transition-all sm:gap-1.5 sm:px-2.5 sm:text-xs ${
                 activeTab === 'usage'
                   ? 'bg-teal-700 text-white shadow-sm'
                   : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
               }`}
             >
-              <Sparkles className="h-3.5 w-3.5 shrink-0" />
+              <Sparkles className="hidden h-3.5 w-3.5 shrink-0 sm:inline" />
               <span>طريقة الاستخدام</span>
             </button>
 
             <button
               type="button"
               onClick={() => setActiveTab('leaflet')}
-              className={`flex items-center justify-center gap-1 rounded-xl px-1.5 py-2 text-[11px] font-extrabold transition-all sm:text-xs ${
+              className={`flex min-h-[40px] items-center justify-center gap-1 rounded-xl px-1.5 py-2 text-center text-[11px] font-extrabold leading-tight transition-all sm:gap-1.5 sm:px-2.5 sm:text-xs ${
                 activeTab === 'leaflet'
                   ? 'bg-teal-700 text-white shadow-sm'
                   : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
               }`}
             >
-              <BookOpen className="h-3.5 w-3.5 shrink-0" />
+              <BookOpen className="hidden h-3.5 w-3.5 shrink-0 sm:inline" />
               <span>النشرة و PDF</span>
             </button>
 
             <button
               type="button"
               onClick={() => setActiveTab('activation')}
-              className={`flex items-center justify-center gap-1 rounded-xl px-1.5 py-2 text-[11px] font-extrabold transition-all sm:text-xs ${
+              className={`flex min-h-[40px] items-center justify-center gap-1 rounded-xl px-1.5 py-2 text-center text-[11px] font-extrabold leading-tight transition-all sm:gap-1.5 sm:px-2.5 sm:text-xs ${
                 activeTab === 'activation'
                   ? 'bg-emerald-700 text-white shadow-sm'
                   : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-800 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
               }`}
             >
-              <KeyRound className="h-3.5 w-3.5 shrink-0" />
+              <KeyRound className="hidden h-3.5 w-3.5 shrink-0 sm:inline" />
               <span>التفعيل مدى الحياة</span>
             </button>
           </div>

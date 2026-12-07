@@ -89,9 +89,9 @@ export const ActivationLockModal: React.FC<ActivationLockModalProps> = ({
       role="dialog"
       aria-modal="true"
       aria-labelledby="activation-lock-title"
-      className="no-print fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/80 p-4 backdrop-blur-md"
+      className="no-print fixed inset-0 z-50 flex items-center justify-center overflow-y-auto overflow-x-hidden bg-slate-950/80 p-3 backdrop-blur-md"
     >
-      <div className="relative w-full max-w-lg overflow-hidden rounded-3xl border border-teal-500/30 bg-white shadow-[0_28px_80px_-16px_rgba(2,44,34,0.65)] dark:border-slate-700 dark:bg-slate-900">
+      <div className="relative mx-auto max-h-[92vh] w-[94vw] max-w-xl overflow-y-auto overflow-x-hidden rounded-3xl border border-teal-500/30 bg-white shadow-[0_28px_80px_-16px_rgba(2,44,34,0.65)] dark:border-slate-700 dark:bg-slate-900">
         {/* Luxury Royal Emerald Header */}
         <div className="relative bg-gradient-to-br from-[#022c22] via-[#065f46] to-[#0f766e] px-6 py-6 text-white">
           {!isHardLocked && onClose && (

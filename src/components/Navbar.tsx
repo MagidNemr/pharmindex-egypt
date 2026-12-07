@@ -1,8 +1,16 @@
-import React, { useEffect, useState } from 'react';
+import React from 'react';
 import { HelpCircle, MapPin } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton.tsx';
 
-export type AppRoute = 'catalog' | 'scanner' | 'advisor' | 'pwa-guide' | 'admin' | 'detail';
+export type AppRoute =
+  | 'catalog'
+  | 'scanner'
+  | 'lab-reader'
+  | 'radar'
+  | 'advisor'
+  | 'pwa-guide'
+  | 'admin'
+  | 'detail';
 
 interface NavbarProps {
   activeRoute: AppRoute;
@@ -11,32 +19,11 @@ interface NavbarProps {
 }
 
 export const Navbar: React.FC<NavbarProps> = ({ activeRoute, onNavigate, onOpenUserGuide }) => {
-  const [coords, setCoords] = useState<{ lat: number; lng: number } | null>(null);
-
-  // If browser geolocation permission is already granted, silently pre-fill coordinates for 1-tap accuracy
-  useEffect(() => {
-    if (typeof navigator === 'undefined' || !navigator.permissions || !navigator.geolocation) return;
-    navigator.permissions
-      .query({ name: 'geolocation' })
-      .then((status) => {
-        if (status.state === 'granted') {
-          navigator.geolocation.getCurrentPosition(
-            (pos) => setCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
-            () => undefined,
-            { timeout: 4000 }
-          );
-        }
-      })
-      .catch(() => undefined);
-  }, []);
-
-  const nearestPharmacyUrl = coords
-    ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent('صيدلية مفتوحة')}&center=${coords.lat},${coords.lng}`
-    : `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent('أقرب صيدلية مفتوحة مني')}`;
-
   const navItems: { id: AppRoute; label: string }[] = [
     { id: 'catalog', label: 'فهرس الأدوية' },
     { id: 'scanner', label: 'المسح الذكي' },
+    { id: 'lab-reader', label: 'قارئ التحاليل' },
+    { id: 'radar', label: 'أقرب خدمة طبية' },
     { id: 'advisor', label: 'المستشار الدوائي' },
     { id: 'pwa-guide', label: 'تثبيت وتصدير APK' },
   ];
@@ -66,7 +53,7 @@ export const Navbar: React.FC<NavbarProps> = ({ activeRoute, onNavigate, onOpenU
         </button>
 
         {/* Zone 2: Concise single-line navigation links */}
-        <nav aria-label="التنقل الرئيسي" className="hidden lg:flex items-center gap-5">
+        <nav aria-label="التنقل الرئيسي" className="hidden lg:flex items-center gap-4 xl:gap-5">
           {navItems.map((item) => {
             const isActive = activeRoute === item.id || (item.id === 'catalog' && activeRoute === 'detail');
             return (
@@ -74,7 +61,7 @@ export const Navbar: React.FC<NavbarProps> = ({ activeRoute, onNavigate, onOpenU
                 key={item.id}
                 type="button"
                 onClick={() => onNavigate(item.id)}
-                className={`relative py-1 text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
+                className={`relative py-1 text-xs xl:text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
                   isActive
                     ? 'font-semibold text-teal-700 dark:text-teal-400'
                     : 'text-slate-600 hover:text-slate-900 dark:text-slate-300 dark:hover:text-white'
@@ -89,7 +76,7 @@ export const Navbar: React.FC<NavbarProps> = ({ activeRoute, onNavigate, onOpenU
           })}
         </nav>
 
-        {/* Zone 3: Actions including Nearest Pharmacy + Install + Admin */}
+        {/* Zone 3: Actions including Guide + Nearest Medical Service + Install + Admin */}
         <div className="flex items-center gap-2 shrink-0">
           <button
             type="button"
@@ -98,28 +85,23 @@ export const Navbar: React.FC<NavbarProps> = ({ activeRoute, onNavigate, onOpenU
             title="دليل طريقة الاستخدام والتفعيل"
           >
             <HelpCircle className="h-3.5 w-3.5 text-sky-700 dark:text-sky-300" />
-            <span>طريقة الاستخدام والتفعيل</span>
+            <span className="hidden sm:inline">طريقة الاستخدام والتفعيل</span>
+            <span className="sm:hidden">المساعدة</span>
           </button>
 
-          <a
-            href={nearestPharmacyUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            onClick={() => {
-              if (!coords && navigator.geolocation) {
-                navigator.geolocation.getCurrentPosition(
-                  (pos) => setCoords({ lat: pos.coords.latitude, lng: pos.coords.longitude }),
-                  () => undefined,
-                  { timeout: 3000 }
-                );
-              }
-            }}
-            className="inline-flex min-h-[38px] items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-bold text-emerald-800 transition-colors hover:bg-emerald-100 whitespace-nowrap dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 dark:hover:bg-emerald-950"
-            title="فتح أقرب الصيدليات المفتوحة على خرائط جوجل"
+          <button
+            type="button"
+            onClick={() => onNavigate('radar')}
+            className={`inline-flex lg:hidden min-h-[38px] items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition-colors whitespace-nowrap ${
+              activeRoute === 'radar'
+                ? 'border-emerald-600 bg-emerald-600 text-white'
+                : 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-emerald-950/60 dark:text-emerald-300 dark:hover:bg-emerald-950'
+            }`}
+            title="الرادار الطبي: أقرب صيدليات ومعامل ومستشفيات"
           >
-            <MapPin className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
-            <span className="hidden sm:inline">أقرب صيدلية مني</span>
-          </a>
+            <MapPin className="h-3.5 w-3.5 shrink-0" />
+            <span className="hidden sm:inline">أقرب خدمة طبية</span>
+          </button>
 
           <PWAInstallButton onOpenInstallGuide={() => onNavigate('pwa-guide')} />
 

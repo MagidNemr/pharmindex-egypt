@@ -12,6 +12,7 @@ import {
   Clock,
   FileDown,
   FileText,
+  FlaskConical,
   Globe,
   Heart,
   Loader2,
@@ -68,6 +69,8 @@ interface CatalogViewProps {
   onOpenPrescriptionReader: () => void;
   onOpenPediatricCalculator: () => void;
   onOpenInteractionChecker: () => void;
+  onOpenLabReader: () => void;
+  onOpenMedicalRadar: () => void;
   onOpenPwaGuide: () => void;
   onResetFilters: () => void;
   monetization: Omit<MonetizationSettings, 'admob_app_id' | 'admob_banner_unit_id' | 'updated_at'>;
@@ -126,6 +129,8 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
   onOpenPrescriptionReader,
   onOpenPediatricCalculator,
   onOpenInteractionChecker,
+  onOpenLabReader,
+  onOpenMedicalRadar,
   onOpenPwaGuide,
   onResetFilters,
   monetization,
@@ -211,7 +216,6 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
   const shareFacebookUrl = `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(
     shareOrigin || 'https://magid-nemr.blogspot.com/'
   )}`;
-  const nearestPharmacyUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent('أقرب صيدلية مفتوحة مني')}`;
 
   return (
     <div className="space-y-7">
@@ -306,7 +310,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
               <button
                 type="submit"
                 disabled={globalSearching}
-                className="inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-[#042f2e] via-[#064e3b] to-[#0f766e] px-5 text-xs font-extrabold text-white shadow-[0_8px_20px_-4px_rgba(6,78,59,0.5)] transition-all duration-200 hover:-translate-y-0.5 hover:from-[#022c22] hover:to-[#0d9488] hover:shadow-[0_12px_24px_-4px_rgba(6,78,59,0.6)] active:scale-[0.98] disabled:opacity-70 sm:h-12 sm:px-6 sm:text-sm whitespace-nowrap"
+                className="btn-3d-royal inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-xl px-5 text-xs font-extrabold disabled:opacity-70 sm:h-12 sm:px-6 sm:text-sm whitespace-nowrap"
               >
                 {globalSearching ? (
                   <Loader2 className="h-4 w-4 animate-spin shrink-0" />
@@ -320,7 +324,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
             <button
               type="button"
               onClick={onOpenScanner}
-              className="inline-flex h-13 w-full shrink-0 items-center justify-center gap-2.5 rounded-2xl border border-emerald-300/45 bg-gradient-to-l from-emerald-500 via-emerald-600 to-teal-600 px-6 text-xs font-extrabold text-white shadow-[0_14px_30px_-8px_rgba(16,185,129,0.55)] transition-all duration-200 hover:-translate-y-0.5 hover:from-emerald-400 hover:to-teal-500 hover:shadow-[0_18px_34px_-6px_rgba(16,185,129,0.68)] active:scale-[0.98] lg:h-auto lg:w-auto sm:text-sm whitespace-nowrap"
+              className="btn-3d-emerald inline-flex h-13 w-full shrink-0 items-center justify-center gap-2.5 rounded-2xl px-6 text-xs font-extrabold lg:h-auto lg:w-auto sm:text-sm whitespace-nowrap"
             >
               <Camera className="h-5 w-5 shrink-0" />
               <span>مسح عبوة أو روشتة</span>
@@ -365,7 +369,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
           <button
             type="button"
             onClick={onOpenPrescriptionReader}
-            className="group flex flex-col justify-between rounded-2xl border border-slate-200/80 bg-white p-5 text-right shadow-[0_2px_12px_-4px_rgba(15,23,42,0.06)] transition-all duration-200 hover:-translate-y-1 hover:border-teal-400/70 hover:shadow-[0_14px_30px_-10px_rgba(13,148,136,0.18)] active:scale-[0.98] sm:p-6 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-teal-500/60"
+            className="card-tactile group flex flex-col justify-between rounded-2xl p-5 text-right hover:border-teal-400/70 sm:p-6 dark:hover:border-teal-500/60"
           >
             <div className="flex h-13 w-13 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-50 via-teal-50 to-emerald-100 text-teal-700 ring-1 ring-teal-200/70 transition-transform duration-200 group-hover:scale-105 dark:from-emerald-950/80 dark:to-teal-900/60 dark:text-emerald-300 dark:ring-teal-800/60">
               <FileText className="h-6 w-6" />
@@ -384,7 +388,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
           <button
             type="button"
             onClick={() => setShowCheapestModal(true)}
-            className="group flex flex-col justify-between rounded-2xl border border-slate-200/80 bg-white p-5 text-right shadow-[0_2px_12px_-4px_rgba(15,23,42,0.06)] transition-all duration-200 hover:-translate-y-1 hover:border-amber-400/70 hover:shadow-[0_14px_30px_-10px_rgba(217,119,6,0.16)] active:scale-[0.98] sm:p-6 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-amber-500/60"
+            className="card-tactile group flex flex-col justify-between rounded-2xl p-5 text-right hover:border-amber-400/70 sm:p-6 dark:hover:border-amber-500/60"
           >
             <div className="flex h-13 w-13 items-center justify-center rounded-2xl bg-gradient-to-br from-amber-50 via-orange-50 to-amber-100 text-amber-700 ring-1 ring-amber-200/70 transition-transform duration-200 group-hover:scale-105 dark:from-amber-950/80 dark:to-orange-900/60 dark:text-amber-300 dark:ring-amber-800/60">
               <ArrowLeftRight className="h-6 w-6" />
@@ -408,7 +412,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                 resultsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
               }, 120);
             }}
-            className="group flex flex-col justify-between rounded-2xl border border-slate-200/80 bg-white p-5 text-right shadow-[0_2px_12px_-4px_rgba(15,23,42,0.06)] transition-all duration-200 hover:-translate-y-1 hover:border-sky-400/70 hover:shadow-[0_14px_30px_-10px_rgba(14,165,233,0.16)] active:scale-[0.98] sm:p-6 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-sky-500/60"
+            className="card-tactile group flex flex-col justify-between rounded-2xl p-5 text-right hover:border-sky-400/70 sm:p-6 dark:hover:border-sky-500/60"
           >
             <div className="flex items-center justify-between">
               <div className="flex h-13 w-13 items-center justify-center rounded-2xl bg-gradient-to-br from-sky-50 via-cyan-50 to-blue-100 text-sky-700 ring-1 ring-sky-200/70 transition-transform duration-200 group-hover:scale-105 dark:from-sky-950/80 dark:to-blue-900/60 dark:text-sky-300 dark:ring-sky-800/60">
@@ -434,7 +438,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
           <button
             type="button"
             onClick={onOpenPediatricCalculator}
-            className="group flex flex-col justify-between rounded-2xl border border-slate-200/80 bg-white p-5 text-right shadow-[0_2px_12px_-4px_rgba(15,23,42,0.06)] transition-all duration-200 hover:-translate-y-1 hover:border-rose-400/70 hover:shadow-[0_14px_30px_-10px_rgba(244,63,94,0.16)] active:scale-[0.98] sm:p-6 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-rose-500/60"
+            className="card-tactile group flex flex-col justify-between rounded-2xl p-5 text-right hover:border-rose-400/70 sm:p-6 dark:hover:border-rose-500/60"
           >
             <div className="flex h-13 w-13 items-center justify-center rounded-2xl bg-gradient-to-br from-rose-50 via-pink-50 to-rose-100 text-rose-700 ring-1 ring-rose-200/70 transition-transform duration-200 group-hover:scale-105 dark:from-rose-950/80 dark:to-pink-900/60 dark:text-rose-300 dark:ring-rose-800/60">
               <Baby className="h-6 w-6" />
@@ -453,7 +457,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
           <button
             type="button"
             onClick={onOpenInteractionChecker}
-            className="group flex flex-col justify-between rounded-2xl border border-slate-200/80 bg-white p-5 text-right shadow-[0_2px_12px_-4px_rgba(15,23,42,0.06)] transition-all duration-200 hover:-translate-y-1 hover:border-red-400/70 hover:shadow-[0_14px_30px_-10px_rgba(239,68,68,0.16)] active:scale-[0.98] sm:p-6 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-red-500/60"
+            className="card-tactile group flex flex-col justify-between rounded-2xl p-5 text-right hover:border-red-400/70 sm:p-6 dark:hover:border-red-500/60"
           >
             <div className="flex h-13 w-13 items-center justify-center rounded-2xl bg-gradient-to-br from-red-50 via-rose-50 to-red-100 text-red-700 ring-1 ring-red-200/70 transition-transform duration-200 group-hover:scale-105 dark:from-red-950/80 dark:to-rose-900/60 dark:text-red-300 dark:ring-red-800/60">
               <ShieldAlert className="h-6 w-6" />
@@ -468,26 +472,50 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
             </div>
           </button>
 
-          {/* Card 6: Nearest Pharmacy Google Maps */}
-          <a
-            href={nearestPharmacyUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="group flex flex-col justify-between rounded-2xl border border-slate-200/80 bg-white p-5 text-right shadow-[0_2px_12px_-4px_rgba(15,23,42,0.06)] transition-all duration-200 hover:-translate-y-1 hover:border-teal-400/70 hover:shadow-[0_14px_30px_-10px_rgba(20,184,166,0.18)] active:scale-[0.98] sm:p-6 dark:border-slate-800 dark:bg-slate-900 dark:hover:border-teal-500/60"
+          {/* Card 6: Unified Medical Radar */}
+          <button
+            type="button"
+            onClick={onOpenMedicalRadar}
+            className="card-tactile group flex flex-col justify-between rounded-2xl p-5 text-right hover:border-teal-400/70 sm:p-6 dark:hover:border-teal-500/60"
           >
             <div className="flex h-13 w-13 items-center justify-center rounded-2xl bg-gradient-to-br from-teal-50 via-cyan-50 to-emerald-100 text-teal-700 ring-1 ring-teal-200/70 transition-transform duration-200 group-hover:scale-105 dark:from-teal-950/80 dark:to-cyan-900/60 dark:text-teal-300 dark:ring-teal-800/60">
               <MapPin className="h-6 w-6" />
             </div>
             <div className="mt-4">
               <h2 className="font-display text-sm font-extrabold text-slate-900 transition-colors group-hover:text-teal-700 sm:text-base dark:text-white dark:group-hover:text-teal-400">
-                أقرب صيدلية مني
+                أقرب خدمة طبية (الرادار الطبي 3D)
               </h2>
               <p className="mt-1.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-                افتح خرائط جوجل لعرض أقرب الصيدليات المفتوحة الآن
+                أقرب 20 صيدلية ومعمل ومستشفى في نطاق 5 كم بخرائط ثلاثية الأبعاد
               </p>
             </div>
-          </a>
+          </button>
         </div>
+
+        {/* Featured Smart Lab Reader Card */}
+        <button
+          type="button"
+          onClick={onOpenLabReader}
+          className="card-tactile group mt-3.5 flex w-full items-center justify-between gap-4 rounded-2xl border-cyan-200/90 bg-gradient-to-l from-cyan-50/70 via-white to-teal-50/60 p-4 text-right hover:border-cyan-400 sm:p-5 dark:border-cyan-900/60 dark:from-cyan-950/40 dark:via-slate-900 dark:to-teal-950/40"
+        >
+          <div className="flex items-center gap-3.5">
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-cyan-600 to-teal-700 text-white shadow-md transition-transform group-hover:scale-105">
+              <FlaskConical className="h-6 w-6" />
+            </div>
+            <div>
+              <h2 className="font-display text-sm font-extrabold text-slate-900 sm:text-base dark:text-white">
+                قارئ التحاليل الطبية الذكي
+              </h2>
+              <p className="mt-0.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                صوّر ورقة التحليل لاستخراج القيم والمعدل الطبيعي المطبوع بالورقة وشرح وظيفة كل تحليل في الجسم بأمان تام
+              </p>
+            </div>
+          </div>
+          <span className="btn-3d-emerald hidden sm:inline-flex shrink-0 items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-extrabold">
+            <span>قراءة تحليل الآن</span>
+            <ArrowLeft className="h-3.5 w-3.5" />
+          </span>
+        </button>
       </section>
 
       {/* Interactive 2-or-3 Drug Interaction Checker */}
@@ -811,7 +839,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                         <button
                           type="button"
                           onClick={() => openLeafletModal(toLeafletTarget(drug), false)}
-                          className="inline-flex min-h-[40px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-l from-teal-800 via-teal-700 to-emerald-600 px-3 py-2 text-xs font-extrabold text-white shadow-[0_6px_16px_-4px_rgba(13,148,136,0.4)] transition-all hover:from-teal-900 hover:to-emerald-700 whitespace-nowrap"
+                          className="btn-3d-royal inline-flex min-h-[42px] flex-1 items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-extrabold whitespace-nowrap"
                         >
                           <BookOpen className="h-4 w-4 shrink-0" />
                           <span>قراءة النشرة الداخلية الكاملة</span>
@@ -819,7 +847,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                         <button
                           type="button"
                           onClick={() => openLeafletModal(toLeafletTarget(drug), true)}
-                          className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-800 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 whitespace-nowrap shrink-0"
+                          className="btn-3d-glass inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold whitespace-nowrap shrink-0"
                         >
                           <Printer className="h-3.5 w-3.5 shrink-0" />
                           <span>طباعة النشرة</span>
@@ -828,7 +856,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                           type="button"
                           onClick={() => handleDownloadPdfForTarget(toLeafletTarget(drug), `local-${drug.id}`)}
                           disabled={downloadingPdfKey === `local-${drug.id}`}
-                          className="inline-flex min-h-[40px] items-center justify-center gap-1.5 rounded-xl border border-teal-200 bg-teal-50/80 px-3 py-2 text-xs font-bold text-teal-900 transition-colors hover:border-teal-400 hover:bg-teal-100/80 dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-200 dark:hover:bg-teal-950 whitespace-nowrap shrink-0 disabled:opacity-60"
+                          className="btn-3d-glass inline-flex min-h-[42px] items-center justify-center gap-1.5 rounded-xl border-teal-200 bg-teal-50/90 px-3 py-2 text-xs font-extrabold text-teal-900 dark:border-teal-800 dark:bg-teal-950/70 dark:text-teal-200 whitespace-nowrap shrink-0 disabled:opacity-60"
                         >
                           {downloadingPdfKey === `local-${drug.id}` ? (
                             <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
@@ -1163,9 +1191,9 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
         <div
           role="dialog"
           aria-modal="true"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center overflow-x-hidden bg-slate-950/65 p-3 backdrop-blur-xs"
         >
-          <div className="flex max-h-[85vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+          <div className="mx-auto flex max-h-[85vh] w-[94vw] max-w-2xl flex-col overflow-hidden overflow-x-hidden rounded-3xl border border-slate-200 bg-white shadow-2xl dark:border-slate-800 dark:bg-slate-900">
             <div className="flex items-center justify-between border-b border-slate-100 px-6 py-4 dark:border-slate-800">
               <div className="flex items-center gap-2.5">
                 <ArrowLeftRight className="h-5 w-5 text-amber-600" />

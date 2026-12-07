@@ -42,7 +42,62 @@ import {
   normalizeDeviceId,
 } from '../utils/licensing.ts';
 import { fetchApiJson, StaticHostUnavailableError } from '../utils/safeApiFetch.ts';
+import { loadStaticEgyptianDrugs } from '../utils/staticCatalogFallback.ts';
 import { DrugVisual, isCustomDrugImageUrl } from './DrugVisual.tsx';
+
+const STATIC_ADMIN_AUTH_KEY = 'egypt_drug_index_static_admin_auth';
+
+interface StaticAdminAuthRecord {
+  username: string;
+  salt: string;
+  hashHex: string;
+}
+
+function readStaticAdminAuth(): StaticAdminAuthRecord | null {
+  try {
+    const raw = localStorage.getItem(STATIC_ADMIN_AUTH_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<StaticAdminAuthRecord>;
+    if (
+      typeof parsed.username === 'string' &&
+      typeof parsed.salt === 'string' &&
+      typeof parsed.hashHex === 'string' &&
+      parsed.username &&
+      parsed.salt &&
+      parsed.hashHex
+    ) {
+      return parsed as StaticAdminAuthRecord;
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return null;
+}
+
+function createRandomSaltHex(): string {
+  const bytes = new Uint8Array(16);
+  if (typeof crypto !== 'undefined' && typeof crypto.getRandomValues === 'function') {
+    crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+  }
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function hashStaticAdminPassword(password: string, salt: string): Promise<string> {
+  const input = new TextEncoder().encode(`${salt}:${password}`);
+  if (typeof crypto !== 'undefined' && crypto.subtle) {
+    const digest = await crypto.subtle.digest('SHA-256', input);
+    return Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  let h1 = 0x811c9dc5;
+  let h2 = 0x9e3779b9;
+  for (let i = 0; i < input.length; i++) {
+    h1 = Math.imul(h1 ^ input[i], 0x01000193) >>> 0;
+    h2 = Math.imul(h2 ^ input[i], 0x85ebca6b) >>> 0;
+  }
+  return `${h1.toString(16).padStart(8, '0')}${h2.toString(16).padStart(8, '0')}`;
+}
 
 interface AdminViewProps {
   adminToken: string | null;
@@ -174,6 +229,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
       .catch((err) => {
         if (err instanceof StaticHostUnavailableError) {
           setIsStaticHost(true);
+          setActiveTab('licensing');
+          const staticRec = readStaticAdminAuth();
+          if (staticRec) {
+            setAuthStatus({ claimed: true, envConfigured: false, username: staticRec.username });
+            setUsernameInput(staticRec.username);
+          } else {
+            setAuthStatus({ claimed: false, envConfigured: false });
+          }
           return;
         }
         setAuthError('تعذر التحقق من حالة حساب الإدارة.');
@@ -184,6 +247,20 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const loadAdminData = async (bearerToken: string) => {
     setDataLoading(true);
     try {
+      if (isStaticHost || bearerToken === 'static-admin-session') {
+        const staticDrugs = await loadStaticEgyptianDrugs();
+        setDrugs(staticDrugs);
+        setStats({
+          totalDrugs: staticDrugs.length,
+          verifiedCount: staticDrugs.filter((d) => d.is_verified === 1).length,
+          withLeafletCount: staticDrugs.filter((d) => Boolean(d.leaflet_pdf_url)).length,
+          totalSearches: 0,
+          totalScans: 0,
+          dosageFormBreakdown: [],
+        });
+        return;
+      }
+
       const headers = { Authorization: `Bearer ${bearerToken}` };
       const [statsRes, drugsRes, monRes, ghRes, licRes] = await Promise.all([
         fetch('/api/admin/stats', { headers }),
@@ -223,13 +300,32 @@ export const AdminView: React.FC<AdminViewProps> = ({
       loadAdminData(token);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [token]);
+  }, [token, isStaticHost]);
 
   const handleClaim = async (e: React.FormEvent) => {
     e.preventDefault();
     setAuthSubmitting(true);
     setAuthError(null);
     try {
+      if (isStaticHost) {
+        const cleanUser = usernameInput.trim() || 'admin';
+        if (cleanUser.length < 3 || passwordInput.length < 8) {
+          throw new Error('اسم المستخدم 3 أحرف على الأقل وكلمة المرور 8 أحرف على الأقل.');
+        }
+        const salt = createRandomSaltHex();
+        const hashHex = await hashStaticAdminPassword(passwordInput, salt);
+        localStorage.setItem(
+          STATIC_ADMIN_AUTH_KEY,
+          JSON.stringify({ username: cleanUser, salt, hashHex } satisfies StaticAdminAuthRecord)
+        );
+        onAdminAuthenticated('static-admin-session', cleanUser);
+        setPasswordInput('');
+        setAuthStatus({ claimed: true, envConfigured: false, username: cleanUser });
+        setActiveTab('licensing');
+        await loadAdminData('static-admin-session');
+        return;
+      }
+
       const res = await fetch('/api/admin/claim', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -253,6 +349,23 @@ export const AdminView: React.FC<AdminViewProps> = ({
     setAuthSubmitting(true);
     setAuthError(null);
     try {
+      if (isStaticHost) {
+        const cleanUser = usernameInput.trim() || 'admin';
+        const stored = readStaticAdminAuth();
+        if (!stored) {
+          throw new Error('لم يتم إعداد كلمة مرور الإدارة على هذا المتصفح بعد.');
+        }
+        const candidateHash = await hashStaticAdminPassword(passwordInput, stored.salt);
+        if (cleanUser !== stored.username || candidateHash !== stored.hashHex) {
+          throw new Error('اسم المستخدم أو كلمة المرور غير صحيحة.');
+        }
+        onAdminAuthenticated('static-admin-session', stored.username);
+        setPasswordInput('');
+        setActiveTab('licensing');
+        await loadAdminData('static-admin-session');
+        return;
+      }
+
       const res = await fetch('/api/admin/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -288,23 +401,45 @@ export const AdminView: React.FC<AdminViewProps> = ({
   const handleSaveActivationWhatsapp = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!token) return;
+    const cleaned = whatsappInput.trim();
+    if (!cleaned) {
+      setFeedback({ type: 'err', text: 'يرجى إدخال رقم واتساب صحيح.' });
+      return;
+    }
     setSavingWhatsapp(true);
     setFeedback(null);
     try {
-      const res = await fetch('/api/admin/license/config', {
+      if (isStaticHost || token === 'static-admin-session') {
+        onActivationWhatsappUpdated(cleaned);
+        setWhatsappInput(cleaned);
+        setFeedback({
+          type: 'ok',
+          text: `تم حفظ رقم واتساب التفعيل (${cleaned}) مباشرة في المتصفح بنجاح.`,
+        });
+        return;
+      }
+
+      const data = await fetchApiJson<{ activation_whatsapp: string }>('/api/admin/license/config', {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ activation_whatsapp: whatsappInput }),
+        body: JSON.stringify({ activation_whatsapp: cleaned }),
       });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'تعذر حفظ رقم واتساب التفعيل.');
       onActivationWhatsappUpdated(data.activation_whatsapp);
       setWhatsappInput(data.activation_whatsapp);
       setFeedback({ type: 'ok', text: `تم تحديث رقم واتساب التفعيل إلى ${data.activation_whatsapp} بنجاح.` });
     } catch (err) {
+      if (err instanceof StaticHostUnavailableError) {
+        onActivationWhatsappUpdated(cleaned);
+        setWhatsappInput(cleaned);
+        setFeedback({
+          type: 'ok',
+          text: `تم حفظ رقم واتساب التفعيل (${cleaned}) في المتصفح بنجاح.`,
+        });
+        return;
+      }
       setFeedback({ type: 'err', text: err instanceof Error ? err.message : 'تعذر حفظ رقم الواتساب.' });
     } finally {
       setSavingWhatsapp(false);
@@ -712,31 +847,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
     );
   }
 
-  // Static Hosting Notice (e.g. Vercel without Node backend)
-  if (isStaticHost) {
-    return (
-      <div className="mx-auto max-w-xl rounded-2xl border border-amber-200 bg-white p-6 sm:p-8 dark:border-amber-900/50 dark:bg-slate-900">
-        <div className="flex items-start gap-3.5">
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-amber-50 text-amber-700 dark:bg-amber-950 dark:text-amber-300">
-            <ShieldCheck className="h-6 w-6" />
-          </div>
-          <div className="space-y-2">
-            <h1 className="font-display text-lg font-extrabold text-slate-900 dark:text-white">
-              لوحة الإدارة تتطلب تشغيل الخادم الخلفي (Node / Express)
-            </h1>
-            <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-              التطبيق يعمل الآن في وضع <strong>الاستضافة الساكنة (Static Hosting)</strong>: البحث في قاعدة الـ 168 دواء، والتصحيح الإملائي، وقارئ الروشتات والعبوات، وحاسبة الأطفال، وفحص التعارضات، والمستشار الدوائي تعمل جميعها مباشرة في المتصفح.
-            </p>
-            <p className="text-xs leading-relaxed text-slate-500 dark:text-slate-400">
-              لتعديل قاعدة بيانات SQLite أو رفع ملفات على الخادم، استخدم نسخة الخادم الكاملة عبر <code className="font-mono-num" dir="ltr">npm start</code>، ولتشغيل خدمات الذكاء الاصطناعي على Vercel تأكد من إضافة <code className="font-mono-num" dir="ltr">VITE_GEMINI_API_KEY</code> في إعدادات البيئة بالمنصة.
-            </p>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  // Unauthenticated View: First-Run Claim OR Login
+  // Unauthenticated View: First-Run Claim OR Login (Works on both Node/Express and Static Hosting)
   if (!token) {
     const needsClaim = authStatus && !authStatus.claimed && !authStatus.envConfigured;
     return (
@@ -751,8 +862,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
             </h1>
             <p className="text-xs text-slate-500 dark:text-slate-400">
               {needsClaim
-                ? 'أنشئ بيانات المشرف الأولى لتأمين قاعدة البيانات ولوحة التحكم.'
-                : 'أدخل بيانات الإدارة لإدارة الأدوية والأسعار والنشرات والإعلانات.'}
+                ? isStaticHost
+                  ? 'أنشئ كلمة مرور المدير لحماية مولّد مفاتيح التفعيل وإعدادات المتصفح.'
+                  : 'أنشئ بيانات المشرف الأولى لتأمين قاعدة البيانات ولوحة التحكم.'
+                : isStaticHost
+                  ? 'أدخل كلمة مرور الإدارة لفتح مولّد مفاتيح التفعيل وإدارة التجربة.'
+                  : 'أدخل بيانات الإدارة لإدارة الأدوية والأسعار والنشرات والإعلانات.'}
             </p>
           </div>
         </div>
@@ -799,11 +914,26 @@ export const AdminView: React.FC<AdminViewProps> = ({
           <button
             type="submit"
             disabled={authSubmitting}
-            className="flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-teal-700 text-sm font-semibold text-white hover:bg-teal-800 disabled:opacity-60"
+            className="btn-3d-royal flex h-11 w-full items-center justify-center gap-2 rounded-xl text-sm font-bold disabled:opacity-60"
           >
             {authSubmitting && <Loader2 className="h-4 w-4 animate-spin" />}
             <span>{needsClaim ? 'تأمين الحساب والدخول' : 'تسجيل الدخول'}</span>
           </button>
+
+          {isStaticHost && !needsClaim && (
+            <button
+              type="button"
+              onClick={() => {
+                localStorage.removeItem(STATIC_ADMIN_AUTH_KEY);
+                setAuthStatus({ claimed: false, envConfigured: false });
+                setAuthError(null);
+                setPasswordInput('');
+              }}
+              className="w-full text-center text-[11px] font-semibold text-slate-500 hover:text-teal-700 dark:text-slate-400"
+            >
+              إعادة تعيين كلمة مرور الإدارة المحلية في هذا المتصفح
+            </button>
+          )}
         </form>
       </div>
     );
@@ -927,6 +1057,12 @@ export const AdminView: React.FC<AdminViewProps> = ({
               {stats.totalSearches} / {stats.totalScans}
             </p>
           </div>
+        </div>
+      )}
+
+      {isStaticHost && (
+        <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 px-4 py-3 text-xs leading-relaxed text-emerald-900 dark:border-emerald-900/60 dark:bg-emerald-950/40 dark:text-emerald-200">
+          <strong>وضع المتصفح (Static Hosting):</strong> تبويب <strong>«التفعيل والتراخيص»</strong> (توليد مفاتيح العملاء المرتبطة بكود الجهاز، إعادة ضبط التجربة، وتحديث رقم واتساب التفعيل) يعمل بالكامل في المتصفح مجاناً وبدون خادم.
         </div>
       )}
 
@@ -1630,7 +1766,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
 
             <button
               type="submit"
-              className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-[#022c22] via-teal-800 to-emerald-700 px-5 text-xs font-extrabold text-white shadow-sm transition-all hover:from-[#042f2e] hover:to-emerald-600"
+              className="btn-3d-royal inline-flex h-12 w-full items-center justify-center gap-2 rounded-xl px-5 text-xs font-extrabold"
             >
               <KeyRound className="h-4 w-4" />
               <span>توليد مفتاح التفعيل</span>
@@ -1733,7 +1869,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                     text: 'تمت إعادة ضبط عداد التجربة على جهازك (3/3 محاولات مجانية) وإلغاء التفعيل المحلي للاختبار.',
                   });
                 }}
-                className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-5 text-xs font-extrabold text-amber-950 transition-colors hover:bg-amber-100 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-200 dark:hover:bg-amber-950"
+                className="btn-3d-amber inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl px-5 text-xs font-extrabold"
               >
                 <RotateCcw className="h-4 w-4" />
                 <span>إعادة ضبط عداد التجربة على جهازي</span>
@@ -1780,7 +1916,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
               <button
                 type="submit"
                 disabled={savingWhatsapp}
-                className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 text-xs font-extrabold text-white hover:bg-emerald-700 disabled:opacity-60"
+                className="btn-3d-emerald inline-flex h-11 w-full items-center justify-center gap-2 rounded-xl px-5 text-xs font-extrabold disabled:opacity-60"
               >
                 {savingWhatsapp && <Loader2 className="h-4 w-4 animate-spin" />}
                 <span>حفظ رقم واتساب التفعيل</span>
@@ -1902,9 +2038,9 @@ export const AdminView: React.FC<AdminViewProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label={`تحديث صورة علبة ${photoModalDrug.trade_name_ar}`}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto overflow-x-hidden bg-slate-950/65 p-3 backdrop-blur-xs"
         >
-          <div className="w-full max-w-lg rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+          <div className="mx-auto w-[94vw] max-w-lg overflow-x-hidden rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl dark:border-slate-800 dark:bg-slate-900">
             <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-4 dark:border-slate-800">
               <div>
                 <h2 className="font-display text-lg font-extrabold text-slate-900 dark:text-white">

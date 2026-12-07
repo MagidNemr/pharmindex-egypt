@@ -664,7 +664,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                 <button
                   type="button"
                   onClick={startLiveCamera}
-                  className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 text-xs font-bold text-white shadow-xs transition-colors hover:bg-teal-800"
+                  className="btn-3d-royal inline-flex h-12 items-center justify-center gap-2 rounded-xl px-4 text-xs font-extrabold"
                 >
                   <Camera className="h-4 w-4" />
                   <span>تصوير بالكاميرا</span>
@@ -675,7 +675,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                     type="button"
                     onClick={captureFromLiveCamera}
                     disabled={isAnalyzing}
-                    className="inline-flex h-12 flex-1 items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 text-xs font-bold text-white hover:bg-teal-800 disabled:opacity-60"
+                    className="btn-3d-royal inline-flex h-12 flex-1 items-center justify-center gap-2 rounded-xl px-4 text-xs font-extrabold disabled:opacity-60"
                   >
                     {isAnalyzing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
                     <span>{mode === 'prescription' ? 'التقاط وقراءة الروشتة' : 'التقاط وقراءة العبوة'}</span>
@@ -683,7 +683,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                   <button
                     type="button"
                     onClick={stopCamera}
-                    className="inline-flex h-12 items-center justify-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3.5 text-xs font-bold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                    className="btn-3d-glass inline-flex h-12 items-center justify-center gap-1.5 rounded-xl px-3.5 text-xs font-bold"
                   >
                     <StopCircle className="h-4 w-4 text-red-600" />
                     <span>إيقاف</span>
@@ -695,7 +695,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                 type="button"
                 onClick={() => galleryInputRef.current?.click()}
                 disabled={isAnalyzing}
-                className="inline-flex h-12 items-center justify-center gap-2 rounded-xl border border-sky-300 bg-sky-50 px-4 text-xs font-bold text-sky-900 shadow-xs transition-colors hover:bg-sky-100 disabled:opacity-60 dark:border-sky-800 dark:bg-sky-950/50 dark:text-sky-200 dark:hover:bg-sky-950"
+                className="btn-3d-glass inline-flex h-12 items-center justify-center gap-2 rounded-xl border-sky-200 bg-sky-50/90 px-4 text-xs font-extrabold text-sky-900 disabled:opacity-60 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-200"
               >
                 {isAnalyzing ? <Loader2 className="h-4 w-4 animate-spin" /> : <ImageUp className="h-4 w-4 text-sky-700 dark:text-sky-300" />}
                 <span>اختيار صورة من المعرض</span>
@@ -736,7 +736,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                   <button
                     type="submit"
                     disabled={barcodeSearching}
-                    className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-xl bg-slate-900 px-4 text-xs font-bold text-white hover:bg-slate-800 disabled:opacity-60 dark:bg-white dark:text-slate-900"
+                    className="btn-3d-royal inline-flex h-11 shrink-0 items-center gap-1.5 rounded-xl px-4 text-xs font-extrabold disabled:opacity-60"
                   >
                     {barcodeSearching ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
                     <span>بحث</span>
@@ -744,7 +744,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                   <button
                     type="button"
                     onClick={openBarcodeScanner}
-                    className="inline-flex h-11 w-full shrink-0 items-center justify-center gap-2 rounded-xl bg-gradient-to-l from-teal-700 via-emerald-600 to-teal-600 px-4 text-xs font-extrabold text-white shadow-md shadow-teal-900/15 transition-all hover:from-teal-800 hover:to-emerald-700 active:scale-[0.98] sm:w-auto"
+                    className="btn-3d-emerald inline-flex h-11 w-full shrink-0 items-center justify-center gap-2 rounded-xl px-4 text-xs font-extrabold sm:w-auto"
                   >
                     <Camera className="h-4 w-4 shrink-0" />
                     <Barcode className="h-4 w-4 shrink-0" />
@@ -1592,9 +1592,9 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
           role="dialog"
           aria-modal="true"
           aria-label="مسح الباركود بالكاميرا"
-          className="no-print fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm"
+          className="no-print fixed inset-0 z-50 flex items-center justify-center overflow-y-auto overflow-x-hidden bg-slate-950/80 p-3 backdrop-blur-sm"
         >
-          <div className="flex w-full max-w-lg flex-col overflow-hidden rounded-3xl border border-teal-500/30 bg-slate-900 text-white shadow-2xl">
+          <div className="mx-auto flex w-[94vw] max-w-xl flex-col overflow-hidden overflow-x-hidden rounded-3xl border border-teal-500/30 bg-slate-900 text-white shadow-2xl">
             <div className="flex items-center justify-between border-b border-slate-800 px-5 py-4">
               <div className="flex items-center gap-2.5">
                 <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-gradient-to-br from-teal-500 to-emerald-600 text-white shadow-sm">

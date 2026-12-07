@@ -597,7 +597,7 @@ export const DrugDetailView: React.FC<DrugDetailViewProps> = ({
                   <button
                     type="button"
                     onClick={() => openLeafletModal(false)}
-                    className="inline-flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-2xl bg-gradient-to-l from-[#064e3b] via-teal-700 to-emerald-600 px-5 py-3 text-sm font-extrabold text-white shadow-[0_10px_24px_-6px_rgba(13,148,136,0.48)] transition-all duration-200 hover:-translate-y-0.5 hover:from-[#022c22] hover:to-emerald-700 hover:shadow-[0_14px_28px_-6px_rgba(13,148,136,0.55)] active:scale-[0.98] whitespace-nowrap"
+                    className="btn-3d-royal inline-flex min-h-[46px] flex-1 items-center justify-center gap-2 rounded-2xl px-5 py-3 text-sm font-extrabold whitespace-nowrap"
                   >
                     <BookOpen className="h-5 w-5 shrink-0" />
                     <span>قراءة النشرة الداخلية الكاملة</span>
@@ -606,7 +606,7 @@ export const DrugDetailView: React.FC<DrugDetailViewProps> = ({
                   <button
                     type="button"
                     onClick={handleDirectPrint}
-                    className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-2xl border border-slate-300 bg-white px-4 py-3 text-xs font-extrabold text-slate-900 shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:border-slate-400 hover:bg-slate-50 active:scale-[0.98] dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:hover:bg-slate-700 whitespace-nowrap shrink-0 sm:text-sm"
+                    className="btn-3d-glass inline-flex min-h-[46px] items-center justify-center gap-2 rounded-2xl px-4 py-3 text-xs font-extrabold whitespace-nowrap shrink-0 sm:text-sm"
                   >
                     <Printer className="h-4 w-4 shrink-0" />
                     <span>طباعة النشرة</span>
@@ -616,7 +616,7 @@ export const DrugDetailView: React.FC<DrugDetailViewProps> = ({
                     type="button"
                     onClick={handleDownloadLeafletPdf}
                     disabled={downloadingPdf}
-                    className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-2xl border border-teal-200 bg-teal-50/90 px-4 py-3 text-xs font-extrabold text-teal-900 shadow-xs transition-all duration-200 hover:-translate-y-0.5 hover:border-teal-400 hover:bg-teal-100 active:scale-[0.98] disabled:opacity-60 dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-200 dark:hover:bg-teal-950 whitespace-nowrap shrink-0 sm:text-sm"
+                    className="btn-3d-glass inline-flex min-h-[46px] items-center justify-center gap-2 rounded-2xl border-teal-200 bg-teal-50/90 px-4 py-3 text-xs font-extrabold text-teal-900 disabled:opacity-60 dark:border-teal-800 dark:bg-teal-950/70 dark:text-teal-200 whitespace-nowrap shrink-0 sm:text-sm"
                   >
                     {downloadingPdf ? (
                       <Loader2 className="h-4 w-4 animate-spin shrink-0" />
@@ -629,10 +629,10 @@ export const DrugDetailView: React.FC<DrugDetailViewProps> = ({
                   <button
                     type="button"
                     onClick={() => setReminderPopoverOpen((open) => !open)}
-                    className={`inline-flex min-h-[46px] items-center justify-center gap-2 rounded-2xl border px-4 py-3 text-xs font-extrabold shadow-xs transition-all duration-200 hover:-translate-y-0.5 active:scale-[0.98] whitespace-nowrap shrink-0 sm:text-sm ${
+                    className={`inline-flex min-h-[46px] items-center justify-center gap-2 rounded-2xl border px-4 py-3 text-xs font-extrabold shadow-sm transition-all duration-150 hover:-translate-y-0.5 active:scale-95 whitespace-nowrap shrink-0 sm:text-sm ${
                       activeReminder?.enabled
                         ? 'border-sky-500 bg-sky-600 text-white hover:bg-sky-700'
-                        : 'border-sky-200 bg-sky-50 text-sky-900 hover:border-sky-400 hover:bg-sky-100 dark:border-sky-800 dark:bg-sky-950/60 dark:text-sky-200'
+                        : 'btn-3d-glass border-sky-200 bg-sky-50/90 text-sky-900 dark:border-sky-800 dark:bg-sky-950/70 dark:text-sky-200'
                     }`}
                   >
                     <BellRing className="h-4 w-4 shrink-0" />
@@ -647,7 +647,7 @@ export const DrugDetailView: React.FC<DrugDetailViewProps> = ({
                     href={whatsappPharmacyUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="inline-flex min-h-[46px] items-center justify-center gap-2 rounded-2xl bg-[#16a34a] px-4 py-3 text-xs font-extrabold text-white shadow-[0_8px_20px_-6px_rgba(22,163,74,0.5)] transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#15803d] active:scale-[0.98] whitespace-nowrap shrink-0 sm:text-sm"
+                    className="btn-3d-emerald inline-flex min-h-[46px] items-center justify-center gap-2 rounded-2xl px-4 py-3 text-xs font-extrabold whitespace-nowrap shrink-0 sm:text-sm"
                   >
                     <MessageCircle className="h-4 w-4 shrink-0" />
                     <span>اسأل صيدلية على واتساب</span>

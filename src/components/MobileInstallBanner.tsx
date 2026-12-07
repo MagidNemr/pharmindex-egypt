@@ -93,8 +93,8 @@ export const MobileInstallBanner: React.FC<MobileInstallBannerProps> = ({ onOpen
       </div>
 
       {showIOSModal && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 p-4 backdrop-blur-xs">
-          <div className="w-full max-w-sm rounded-2xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
+        <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto overflow-x-hidden bg-slate-950/60 p-3 backdrop-blur-xs">
+          <div className="mx-auto w-[94vw] max-w-sm overflow-x-hidden rounded-2xl border border-slate-200 bg-white p-6 shadow-xl dark:border-slate-800 dark:bg-slate-900">
             <div className="flex items-center justify-between">
               <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
                 تثبيت التطبيق على iOS

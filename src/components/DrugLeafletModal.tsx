@@ -405,9 +405,9 @@ export const DrugLeafletModal: React.FC<DrugLeafletModalProps> = ({
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="leaflet-modal-backdrop fixed inset-0 z-50 flex items-center justify-center bg-slate-950/70 p-3 backdrop-blur-xs sm:p-6"
+      className="leaflet-modal-backdrop fixed inset-0 z-50 flex items-center justify-center overflow-x-hidden bg-slate-950/70 p-3 backdrop-blur-xs sm:p-6"
     >
-      <div className="leaflet-modal-panel flex max-h-[92vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white text-right shadow-2xl dark:border-slate-800 dark:bg-slate-900">
+      <div className="leaflet-modal-panel mx-auto flex max-h-[92vh] w-[94vw] max-w-4xl flex-col overflow-hidden overflow-x-hidden rounded-2xl border border-slate-200 bg-white text-right shadow-2xl dark:border-slate-800 dark:bg-slate-900">
         {/* Sticky Modal Header */}
         <div className="flex flex-col gap-4 border-b border-slate-200 bg-slate-50/90 px-5 py-4 sm:px-6 dark:border-slate-800 dark:bg-slate-950">
           <div className="flex items-start justify-between gap-4">
