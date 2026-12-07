@@ -1,5 +1,13 @@
 import React from 'react';
-import { HelpCircle, MapPin } from 'lucide-react';
+import {
+  AlertTriangle,
+  Baby,
+  Camera,
+  FlaskConical,
+  HelpCircle,
+  Home,
+  MapPin,
+} from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton.tsx';
 
 export type AppRoute =
@@ -14,11 +22,25 @@ export type AppRoute =
 
 interface NavbarProps {
   activeRoute: AppRoute;
+  advisorTab?: 'chat' | 'pediatric' | 'interactions';
   onNavigate: (route: AppRoute) => void;
+  onGoHomeClean: () => void;
+  onOpenScannerClean: () => void;
+  onOpenInteractions: () => void;
+  onOpenPediatric: () => void;
   onOpenUserGuide: () => void;
 }
 
-export const Navbar: React.FC<NavbarProps> = ({ activeRoute, onNavigate, onOpenUserGuide }) => {
+export const Navbar: React.FC<NavbarProps> = ({
+  activeRoute,
+  advisorTab = 'chat',
+  onNavigate,
+  onGoHomeClean,
+  onOpenScannerClean,
+  onOpenInteractions,
+  onOpenPediatric,
+  onOpenUserGuide,
+}) => {
   const navItems: { id: AppRoute; label: string }[] = [
     { id: 'catalog', label: 'فهرس الأدوية' },
     { id: 'scanner', label: 'المسح الذكي' },
@@ -28,13 +50,64 @@ export const Navbar: React.FC<NavbarProps> = ({ activeRoute, onNavigate, onOpenU
     { id: 'pwa-guide', label: 'تثبيت وتصدير APK' },
   ];
 
+  const quickBarItems: {
+    id: string;
+    label: string;
+    active: boolean;
+    icon: React.ComponentType<{ className?: string }>;
+    onClick: () => void;
+  }[] = [
+    {
+      id: 'home',
+      label: 'الرئيسية',
+      active: activeRoute === 'catalog' || activeRoute === 'detail',
+      icon: Home,
+      onClick: onGoHomeClean,
+    },
+    {
+      id: 'scanner',
+      label: 'المسح والباركود',
+      active: activeRoute === 'scanner',
+      icon: Camera,
+      onClick: onOpenScannerClean,
+    },
+    {
+      id: 'lab-reader',
+      label: 'قارئ التحاليل',
+      active: activeRoute === 'lab-reader',
+      icon: FlaskConical,
+      onClick: () => onNavigate('lab-reader'),
+    },
+    {
+      id: 'radar',
+      label: 'الرادار الطبي 3D',
+      active: activeRoute === 'radar',
+      icon: MapPin,
+      onClick: () => onNavigate('radar'),
+    },
+    {
+      id: 'interactions',
+      label: 'تعارض الأدوية',
+      active: activeRoute === 'advisor' && advisorTab === 'interactions',
+      icon: AlertTriangle,
+      onClick: onOpenInteractions,
+    },
+    {
+      id: 'pediatric',
+      label: 'حاسبة الأطفال',
+      active: activeRoute === 'advisor' && advisorTab === 'pediatric',
+      icon: Baby,
+      onClick: onOpenPediatric,
+    },
+  ];
+
   return (
-    <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-md dark:border-slate-800 dark:bg-slate-950/95">
+    <header className="no-print sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-md dark:border-slate-800 dark:bg-slate-950/95">
       <div className="mx-auto flex h-16 max-w-7xl items-center justify-between gap-3 px-4 sm:px-6 lg:px-8">
         {/* Zone 1: Luxury Brand Identity */}
         <button
           type="button"
-          onClick={() => onNavigate('catalog')}
+          onClick={onGoHomeClean}
           className="flex items-center gap-2.5 text-right transition-opacity hover:opacity-90 shrink-0"
         >
           <img
@@ -60,7 +133,7 @@ export const Navbar: React.FC<NavbarProps> = ({ activeRoute, onNavigate, onOpenU
               <button
                 key={item.id}
                 type="button"
-                onClick={() => onNavigate(item.id)}
+                onClick={() => (item.id === 'catalog' ? onGoHomeClean() : onNavigate(item.id))}
                 className={`relative py-1 text-xs xl:text-sm font-medium transition-colors whitespace-nowrap shrink-0 ${
                   isActive
                     ? 'font-semibold text-teal-700 dark:text-teal-400'
@@ -118,6 +191,35 @@ export const Navbar: React.FC<NavbarProps> = ({ activeRoute, onNavigate, onOpenU
           </button>
         </div>
       </div>
+
+      {/* Persistent Quick Navigation Bar (Always visible under top header on mobile & desktop) */}
+      <nav
+        aria-label="شريط التنقل السريع"
+        className="border-t border-slate-200/80 bg-gradient-to-l from-teal-50/75 via-white to-emerald-50/60 dark:border-slate-800/80 dark:from-slate-900 dark:via-slate-950 dark:to-slate-900"
+      >
+        <div className="mx-auto flex max-w-7xl items-center gap-2 overflow-x-auto scroll-smooth px-4 py-2 sm:px-6 lg:justify-center lg:px-8 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {quickBarItems.map((item) => {
+            const Icon = item.icon;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={item.onClick}
+                aria-current={item.active ? 'page' : undefined}
+                className={`inline-flex min-h-[38px] shrink-0 items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-xs font-extrabold whitespace-nowrap transition-all duration-150 active:scale-95 ${
+                  item.active
+                    ? 'bg-gradient-to-l from-[#0f766e] via-[#0d9488] to-[#059669] text-white shadow-[0_6px_16px_-4px_rgba(13,148,136,0.55),inset_0_1px_0_rgba(255,255,255,0.28)] ring-1 ring-teal-400/50'
+                    : 'border border-slate-200/90 bg-white/95 text-slate-700 shadow-xs hover:border-teal-400 hover:bg-teal-50/70 hover:text-teal-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-teal-500 dark:hover:text-teal-300'
+                }`}
+              >
+                <Icon className={`h-3.5 w-3.5 shrink-0 ${item.active ? 'text-white' : 'text-teal-700 dark:text-teal-400'}`} />
+                <span>{item.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
     </header>
   );
 };
+

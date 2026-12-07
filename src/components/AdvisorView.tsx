@@ -25,6 +25,7 @@ interface AdvisorViewProps {
   onClearFocusedDrug: () => void;
   onSelectDrug: (id: number) => void;
   onBeforeCheckInteraction?: () => boolean;
+  onTabChange?: (tab: AdvisorTab) => void;
 }
 
 type AdvisorTab = 'chat' | 'pediatric' | 'interactions';
@@ -161,12 +162,18 @@ export const AdvisorView: React.FC<AdvisorViewProps> = ({
   onClearFocusedDrug,
   onSelectDrug,
   onBeforeCheckInteraction,
+  onTabChange,
 }) => {
   const [activeTab, setActiveTab] = useState<AdvisorTab>(initialTab);
 
   useEffect(() => {
     setActiveTab(initialTab);
   }, [initialTab]);
+
+  const handleSelectTab = (nextTab: AdvisorTab) => {
+    setActiveTab(nextTab);
+    onTabChange?.(nextTab);
+  };
 
   // Chat state
   const [messages, setMessages] = useState<AdvisorMessage[]>([]);
@@ -330,7 +337,7 @@ export const AdvisorView: React.FC<AdvisorViewProps> = ({
         <div className="mt-5 grid grid-cols-1 gap-2 rounded-xl bg-slate-100 p-1 sm:grid-cols-3 dark:bg-slate-950">
           <button
             type="button"
-            onClick={() => setActiveTab('chat')}
+            onClick={() => handleSelectTab('chat')}
             className={`inline-flex items-center justify-center gap-2 rounded-lg px-3 py-2.5 text-xs font-bold transition-colors ${
               activeTab === 'chat'
                 ? 'bg-white text-teal-800 shadow-xs dark:bg-slate-800 dark:text-teal-300'
@@ -342,7 +349,7 @@ export const AdvisorView: React.FC<AdvisorViewProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => setActiveTab('pediatric')}
+            onClick={() => handleSelectTab('pediatric')}
             className={`inline-flex items-center justify-center gap-2 rounded-lg px-3 py-2.5 text-xs font-bold transition-colors ${
               activeTab === 'pediatric'
                 ? 'bg-white text-teal-800 shadow-xs dark:bg-slate-800 dark:text-teal-300'
@@ -354,7 +361,7 @@ export const AdvisorView: React.FC<AdvisorViewProps> = ({
           </button>
           <button
             type="button"
-            onClick={() => setActiveTab('interactions')}
+            onClick={() => handleSelectTab('interactions')}
             className={`inline-flex items-center justify-center gap-2 rounded-lg px-3 py-2.5 text-xs font-bold transition-colors ${
               activeTab === 'interactions'
                 ? 'bg-white text-teal-800 shadow-xs dark:bg-slate-800 dark:text-teal-300'

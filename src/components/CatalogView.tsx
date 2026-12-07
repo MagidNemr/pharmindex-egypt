@@ -39,6 +39,7 @@ import { MobileInstallBanner } from './MobileInstallBanner.tsx';
 
 interface CatalogViewProps {
   drugs: Drug[];
+  allDrugs?: Drug[];
   didYouMeanDrugs: Drug[];
   globalDrugs: HybridDrugRecord[];
   aiFallbackDrug: HybridDrugRecord | null;
@@ -99,6 +100,7 @@ function getDosageBadgeStyle(form: string): string {
 
 export const CatalogView: React.FC<CatalogViewProps> = ({
   drugs,
+  allDrugs,
   didYouMeanDrugs,
   globalDrugs,
   aiFallbackDrug,
@@ -190,19 +192,20 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
     [drugs, showFavoritesOnly, favoriteSet]
   );
 
+  const sourceCatalog = allDrugs && allDrugs.length > 0 ? allDrugs : drugs;
   const alternativeSuggestions = useMemo(() => {
     const q = altSearchTerm.trim().toLowerCase();
     const list = q
-      ? drugs.filter(
+      ? sourceCatalog.filter(
           (d) =>
             d.trade_name_ar.toLowerCase().includes(q) ||
             d.trade_name_en.toLowerCase().includes(q) ||
             d.active_ingredient.toLowerCase().includes(q) ||
             (d.alternatives || []).some((a) => a.toLowerCase().includes(q))
         )
-      : drugs;
+      : sourceCatalog;
     return list.slice(0, 10);
-  }, [drugs, altSearchTerm]);
+  }, [sourceCatalog, altSearchTerm]);
 
   const hasActiveFilters = Boolean(
     searchQuery.trim() || dosageFormFilter !== 'all' || manufacturerFilter !== 'all' || showFavoritesOnly
@@ -520,7 +523,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
 
       {/* Interactive 2-or-3 Drug Interaction Checker */}
       <DrugInteractionChecker
-        catalogDrugs={drugs}
+        catalogDrugs={sourceCatalog}
         compact
         onBeforeCheck={onBeforeCheckInteraction}
       />
@@ -611,7 +614,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
       </section>
 
       {/* Smart Fuzzy Search / Did You Mean Suggestion Banner */}
-      {!loading && didYouMeanDrugs.length > 0 && (
+      {hasActiveFilters && !loading && didYouMeanDrugs.length > 0 && (
         <section
           aria-label="التصحيح التلقائي الذكي"
           className="rounded-2xl border border-amber-300 bg-amber-50/90 p-5 shadow-xs dark:border-amber-800 dark:bg-amber-950/40"
@@ -700,23 +703,15 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
       )}
 
       {/* Hybrid Notices */}
-      {hybridNotices.map((notice, idx) => (
-        <div
-          key={idx}
-          className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs leading-relaxed text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200"
-        >
-          {notice}
-        </div>
-      ))}
-
-      {/* Results Header */}
-      <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-        <span>
-          {showFavoritesOnly ? 'قائمة أدويتي المحفوظة: ' : 'النتائج المعروضة: '}
-          <strong className="font-mono-num text-slate-900 dark:text-white">{totalCount}</strong> مستحضر دوائي
-        </span>
-        <span>اضغط على أي دواء لعرض النشرة الكاملة والبدائل</span>
-      </div>
+      {hasActiveFilters &&
+        hybridNotices.map((notice, idx) => (
+          <div
+            key={idx}
+            className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs leading-relaxed text-amber-900 dark:border-amber-900/60 dark:bg-amber-950/40 dark:text-amber-200"
+          >
+            {notice}
+          </div>
+        ))}
 
       {error && (
         <div className="rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-800 dark:border-red-900/60 dark:bg-red-950/40 dark:text-red-200">
@@ -724,53 +719,100 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
         </div>
       )}
 
-      {loading ? (
-        <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
-          {[1, 2, 3, 4, 5, 6].map((n) => (
-            <div
-              key={n}
-              className="h-84 animate-pulse rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900"
-            >
-              <div className="h-40 w-full rounded-xl bg-slate-200 dark:bg-slate-800" />
-              <div className="mt-4 h-5 w-2/3 rounded bg-slate-200 dark:bg-slate-800" />
-              <div className="mt-2 h-4 w-1/2 rounded bg-slate-100 dark:bg-slate-800" />
-              <div className="mt-6 h-12 w-full rounded-xl bg-slate-100 dark:bg-slate-800" />
-            </div>
-          ))}
-        </div>
-      ) : totalCount === 0 && didYouMeanDrugs.length === 0 ? (
-        <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center dark:border-slate-800 dark:bg-slate-900">
-          <Pill className="mx-auto h-10 w-10 text-slate-300 dark:text-slate-600" />
-          <h2 className="font-display mt-3 text-lg font-bold text-slate-900 dark:text-white">
-            {showFavoritesOnly ? 'قائمة «أدويتي» فارغة حالياً' : 'لا توجد نتائج مطابقة لبحثك'}
+      {!hasActiveFilters ? (
+        <section
+          aria-label="بداية البحث في فهرس الدواء"
+          className="rounded-3xl border border-teal-200/75 bg-gradient-to-br from-white via-emerald-50/45 to-teal-50/60 p-7 text-center shadow-[0_14px_36px_-16px_rgba(6,95,70,0.16)] sm:p-10 dark:border-slate-800 dark:from-slate-900 dark:via-slate-900 dark:to-emerald-950/30"
+        >
+          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-br from-teal-700 to-emerald-600 text-white shadow-md">
+            <Search className="h-6 w-6" />
+          </div>
+          <h2 className="font-display mt-4 text-base font-extrabold text-slate-900 sm:text-lg dark:text-white">
+            اكتب اسم الدواء في خانة البحث بالأعلى أو امسح العلبة لعرض التفاصيل والبدائل
           </h2>
-          <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
-            {showFavoritesOnly
-              ? 'اضغط على أيقونة القلب ❤️ في بطاقة أي دواء لحفظه هنا وضبط منبه مواعيد الجرعات له.'
-              : 'تأكد من تهجئة اسم الدواء أو المادة الفعالة، أو امسح عبوة الدواء بالكاميرا للبحث عبر OCR والباركود.'}
+          <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
+            أو اختر الشكل الدوائي أو الشركة المصنعة أو افتح «أدويتي» من شريط التصفية أعلاه لعرض الأدوية فوراً
           </p>
           <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
-            {hasActiveFilters && (
-              <button
-                type="button"
-                onClick={onResetFilters}
-                className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
-              >
-                عرض جميع الأدوية
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => {
+                searchInputRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                setTimeout(() => searchInputRef.current?.focus(), 200);
+              }}
+              className="btn-3d-royal inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-xs font-extrabold"
+            >
+              <Search className="h-4 w-4" />
+              <span>ابدأ البحث الآن</span>
+            </button>
             <button
               type="button"
               onClick={onOpenScanner}
-              className="rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800"
+              className="btn-3d-emerald inline-flex min-h-[44px] items-center justify-center gap-2 rounded-xl px-5 py-2.5 text-xs font-extrabold"
             >
-              بحث بالكاميرا والباركود
+              <Camera className="h-4 w-4" />
+              <span>مسح عبوة أو باركود</span>
             </button>
           </div>
-        </div>
+        </section>
       ) : (
-        <div className="space-y-8">
-          {/* 3. Modern Healthcare Drug Cards */}
+        <>
+          {/* Results Header */}
+          <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+            <span>
+              {showFavoritesOnly ? 'قائمة أدويتي المحفوظة: ' : 'النتائج المعروضة: '}
+              <strong className="font-mono-num text-slate-900 dark:text-white">{totalCount}</strong> مستحضر دوائي
+            </span>
+            <span>اضغط على أي دواء لعرض النشرة الكاملة والبدائل</span>
+          </div>
+
+          {loading ? (
+            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">
+              {[1, 2, 3, 4, 5, 6].map((n) => (
+                <div
+                  key={n}
+                  className="h-84 animate-pulse rounded-2xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900"
+                >
+                  <div className="h-40 w-full rounded-xl bg-slate-200 dark:bg-slate-800" />
+                  <div className="mt-4 h-5 w-2/3 rounded bg-slate-200 dark:bg-slate-800" />
+                  <div className="mt-2 h-4 w-1/2 rounded bg-slate-100 dark:bg-slate-800" />
+                  <div className="mt-6 h-12 w-full rounded-xl bg-slate-100 dark:bg-slate-800" />
+                </div>
+              ))}
+            </div>
+          ) : totalCount === 0 && didYouMeanDrugs.length === 0 ? (
+            <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center dark:border-slate-800 dark:bg-slate-900">
+              <Pill className="mx-auto h-10 w-10 text-slate-300 dark:text-slate-600" />
+              <h2 className="font-display mt-3 text-lg font-bold text-slate-900 dark:text-white">
+                {showFavoritesOnly ? 'قائمة «أدويتي» فارغة حالياً' : 'لا توجد نتائج مطابقة لبحثك'}
+              </h2>
+              <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
+                {showFavoritesOnly
+                  ? 'اضغط على أيقونة القلب ❤️ في بطاقة أي دواء لحفظه هنا وضبط منبه مواعيد الجرعات له.'
+                  : 'تأكد من تهجئة اسم الدواء أو المادة الفعالة، أو امسح عبوة الدواء بالكاميرا للبحث عبر OCR والباركود.'}
+              </p>
+              <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+                {hasActiveFilters && (
+                  <button
+                    type="button"
+                    onClick={onResetFilters}
+                    className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                  >
+                    إعادة ضبط البحث
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={onOpenScanner}
+                  className="rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800"
+                >
+                  بحث بالكاميرا والباركود
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-8">
+              {/* 3. Modern Healthcare Drug Cards */}
           {displayedLocalDrugs.length > 0 && (
             <div className="space-y-4">
               {globalDrugs.length > 0 && (
@@ -1184,6 +1226,8 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
             </div>
           )}
         </div>
+          )}
+        </>
       )}
 
       {/* Alternatives & Equivalents Modal */}
