@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ArrowRight,
   Baby,
   BellRing,
   Bot,
@@ -63,6 +64,7 @@ import { fetchApiJson, StaticHostUnavailableError } from './utils/safeApiFetch.t
 import {
   getStaticDrugDetail,
   getStaticDrugsAndFacets,
+  normalizeArabicSearchText,
   runStaticHybridSearch,
 } from './utils/staticCatalogFallback.ts';
 
@@ -95,6 +97,8 @@ export default function App() {
   const [dueReminder, setDueReminder] = useState<PillReminder | null>(null);
   const [lastAlertedDoseMap, setLastAlertedDoseMap] = useState<Record<number, number>>({});
 
+  const [allCatalogDrugs, setAllCatalogDrugs] = useState<Drug[]>([]);
+  const hasCachedCatalogRef = useRef(false);
   const [drugs, setDrugs] = useState<Drug[]>([]);
   const [didYouMeanDrugs, setDidYouMeanDrugs] = useState<Drug[]>([]);
   const [globalDrugs, setGlobalDrugs] = useState<HybridDrugRecord[]>([]);
@@ -254,7 +258,7 @@ export default function App() {
     async (forceGlobal = false) => {
       if (forceGlobal) {
         setGlobalSearching(true);
-      } else {
+      } else if (!hasCachedCatalogRef.current) {
         setLoadingCatalog(true);
       }
       setCatalogError(null);
@@ -279,7 +283,12 @@ export default function App() {
             drugs: Drug[];
             facets: { dosageForms: string[]; manufacturers: string[] };
           }>(`/api/drugs?${params.toString()}`);
-          setDrugs(data.drugs || []);
+          const list = data.drugs || [];
+          setDrugs(list);
+          if (!q && dosageFormFilter === 'all' && manufacturerFilter === 'all' && list.length > 0) {
+            hasCachedCatalogRef.current = true;
+            setAllCatalogDrugs(list);
+          }
           setDidYouMeanDrugs([]);
           setGlobalDrugs([]);
           setAiFallbackDrug(null);
@@ -310,6 +319,10 @@ export default function App() {
                 manufacturer: manufacturerFilter,
               });
               setDrugs(data.drugs);
+              if (!q && dosageFormFilter === 'all' && manufacturerFilter === 'all' && data.drugs.length > 0) {
+                hasCachedCatalogRef.current = true;
+                setAllCatalogDrugs(data.drugs);
+              }
               setDidYouMeanDrugs([]);
               setGlobalDrugs([]);
               setAiFallbackDrug(null);
@@ -340,11 +353,43 @@ export default function App() {
   }, [fetchMonetization, fetchLicenseConfig]);
 
   useEffect(() => {
+    const q = searchQuery.trim();
+    if (!q) {
+      setDidYouMeanDrugs([]);
+      setGlobalDrugs([]);
+      setAiFallbackDrug(null);
+      setHybridNotices([]);
+    }
+    if (allCatalogDrugs.length > 0) {
+      const normQ = normalizeArabicSearchText(q);
+      const tokens = normQ ? normQ.split(' ').filter(Boolean).slice(0, 5) : [];
+      const instant = allCatalogDrugs.filter((d) => {
+        if (dosageFormFilter !== 'all' && d.dosage_form !== dosageFormFilter) return false;
+        if (manufacturerFilter !== 'all' && d.manufacturer !== manufacturerFilter) return false;
+        if (tokens.length === 0) return true;
+        const hay = normalizeArabicSearchText(
+          [
+            d.trade_name_ar,
+            d.trade_name_en,
+            d.scientific_name,
+            d.active_ingredient,
+            d.strength,
+            d.dosage_form,
+            d.manufacturer,
+            d.therapeutic_class,
+            d.barcode,
+            ...(d.alternatives || []),
+          ].join(' ')
+        );
+        return tokens.every((t) => hay.includes(t));
+      });
+      setDrugs(instant);
+    }
     const timer = setTimeout(() => {
       fetchDrugs(false);
     }, 260);
     return () => clearTimeout(timer);
-  }, [fetchDrugs]);
+  }, [searchQuery, dosageFormFilter, manufacturerFilter, allCatalogDrugs, fetchDrugs]);
 
   // If background GitHub auto-sync is populating the 168 drugs on first boot, refresh seamlessly once
   useEffect(() => {
@@ -440,6 +485,18 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const handleGoCleanHome = () => {
+    setShowMobileMoreDrawer(false);
+    setShowActivationModal(false);
+    setAllowCurrentThirdResult(false);
+    setSearchQuery('');
+    setDosageFormFilter('all');
+    setManufacturerFilter('all');
+    setShowFavoritesOnly(false);
+    setRoute('catalog');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
   const openFavoritesView = () => {
     setShowMobileMoreDrawer(false);
     setAllowCurrentThirdResult(false);
@@ -475,7 +532,21 @@ export default function App() {
       <SplashScreen />
       <Navbar
         activeRoute={route}
+        advisorTab={advisorInitialTab}
         onNavigate={handleNavigate}
+        onGoHomeClean={handleGoCleanHome}
+        onOpenScannerClean={() => {
+          setScannerInitialMode('package');
+          handleNavigate('scanner');
+        }}
+        onOpenInteractions={() => {
+          setAdvisorInitialTab('interactions');
+          handleNavigate('advisor');
+        }}
+        onOpenPediatric={() => {
+          setAdvisorInitialTab('pediatric');
+          handleNavigate('advisor');
+        }}
         onOpenUserGuide={() => setShowUserGuideModal(true)}
       />
       <TrialStatusBanner
@@ -489,9 +560,23 @@ export default function App() {
       />
 
       <main className="mx-auto max-w-7xl px-4 py-6 sm:px-6 sm:py-8 lg:px-8">
+        {route !== 'catalog' && (
+          <div className="no-print mb-5 flex items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={handleGoCleanHome}
+              className="btn-3d-glass inline-flex min-h-[42px] items-center gap-2 rounded-xl border-teal-200/90 px-4 py-2 text-xs font-extrabold text-teal-900 dark:border-teal-800 dark:text-teal-200"
+            >
+              <ArrowRight className="h-4 w-4 text-teal-700 dark:text-teal-400" />
+              <Home className="h-4 w-4 text-teal-700 dark:text-teal-400" />
+              <span>الرجوع للرئيسية</span>
+            </button>
+          </div>
+        )}
         {route === 'catalog' && (
           <CatalogView
             drugs={drugs}
+            allDrugs={allCatalogDrugs.length > 0 ? allCatalogDrugs : drugs}
             didYouMeanDrugs={didYouMeanDrugs}
             globalDrugs={globalDrugs}
             aiFallbackDrug={aiFallbackDrug}
@@ -598,10 +683,11 @@ export default function App() {
           <AdvisorView
             initialTab={advisorInitialTab}
             focusedDrug={advisorDrug}
-            catalogDrugs={drugs}
+            catalogDrugs={allCatalogDrugs.length > 0 ? allCatalogDrugs : drugs}
             onClearFocusedDrug={() => setAdvisorDrug(null)}
             onSelectDrug={openDrugDetail}
             onBeforeCheckInteraction={consumeTrialOperation}
+            onTabChange={setAdvisorInitialTab}
           />
         )}
 
@@ -1136,7 +1222,7 @@ export default function App() {
       >
         <button
           type="button"
-          onClick={() => handleNavigate('catalog')}
+          onClick={handleGoCleanHome}
           className={`relative flex min-h-[48px] flex-col items-center justify-center gap-1 rounded-xl px-1 transition-all duration-150 active:scale-95 ${
             (route === 'catalog' || route === 'detail') && !showFavoritesOnly && !showMobileMoreDrawer
               ? 'bg-teal-50/95 font-extrabold text-teal-800 shadow-xs dark:bg-teal-950/70 dark:text-teal-300'
