@@ -62,12 +62,42 @@ function levenshtein(a: string, b: string): number {
   return prev[n];
 }
 
+function normalizePhoneticSkeleton(normText: string): string {
+  if (!normText) return '';
+  return normText
+    .replace(/ph/g, 'f')
+    .replace(/[kq]/g, 'c')
+    .replace(/z/g, 's')
+    .replace(/y/g, 'i')
+    .replace(/ee/g, 'i')
+    .replace(/oo/g, 'u')
+    .replace(/x/g, 'ks')
+    .replace(/([\u0621-\u064A])ا+([\u0621-\u064A])/g, '$1$2')
+    .replace(/(.)\1+/g, '$1')
+    .trim();
+}
+
 function similarity(a: string, b: string): number {
   if (!a || !b) return 0;
   if (a === b) return 1;
   if (b.includes(a)) return b.startsWith(a) ? 0.94 : 0.86;
   const maxLen = Math.max(a.length, b.length);
-  return Math.max(0, 1 - levenshtein(a, b) / maxLen);
+  let score = Math.max(0, 1 - levenshtein(a, b) / maxLen);
+
+  const pa = normalizePhoneticSkeleton(a);
+  const pb = normalizePhoneticSkeleton(b);
+  if (pa.length >= 2 && pb.length >= 2) {
+    if (pa === pb) {
+      score = Math.max(score, 0.96);
+    } else if (pb.includes(pa)) {
+      score = Math.max(score, pb.startsWith(pa) ? 0.9 : 0.82);
+    } else {
+      const pMaxLen = Math.max(pa.length, pb.length);
+      score = Math.max(score, Math.max(0, 1 - levenshtein(pa, pb) / pMaxLen) * 0.96);
+    }
+  }
+
+  return score;
 }
 
 function drugMatchesTokens(drug: Drug, rawQuery: string): boolean {
@@ -91,7 +121,7 @@ function drugMatchesTokens(drug: Drug, rawQuery: string): boolean {
   return tokens.every((tok) => haystack.includes(tok));
 }
 
-function findFuzzySuggestions(allDrugs: Drug[], rawQuery: string, limit = 3): Drug[] {
+export function findFuzzySuggestions(allDrugs: Drug[], rawQuery: string, limit = 3): Drug[] {
   const normQ = normalizeArabicSearchText(rawQuery);
   if (normQ.length < 2) return [];
   const qTokens = normQ.split(' ').filter((t) => t.length >= 2);
@@ -368,7 +398,10 @@ export async function runStaticHybridSearch(params: {
   let aiFallbackDrug: HybridDrugRecord | null = null;
   const notices: string[] = [];
 
-  if ((localDrugs.length === 0 || params.forceGlobal) && (q.length >= 2 || barcode.length >= 4)) {
+  if (
+    ((localDrugs.length === 0 && didYouMeanDrugs.length === 0) || params.forceGlobal) &&
+    (q.length >= 2 || barcode.length >= 4)
+  ) {
     const rawGlobal = await searchOpenFdaDirect(q, barcode || undefined);
     globalDrugs = rawGlobal.length > 0 ? await translateExternalDrugsClient(rawGlobal) : [];
 
@@ -474,6 +507,7 @@ export async function runStaticReadPrescription(
       const localMatches = matchKeywordsInCatalog(all, [
         extracted.normalizedNameEn,
         extracted.normalizedNameAr,
+        extracted.activeIngredient || '',
         extracted.rawName,
       ]);
 

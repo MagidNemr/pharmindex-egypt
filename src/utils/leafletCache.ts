@@ -166,8 +166,11 @@ export async function fetchAndCacheDrugLeaflet(
     return existing!;
   }
 
-  const key = `${buildLeafletCacheKey(record)}|full:${requireFullInsert ? '1' : '0'}`;
-  const activePromise = inFlightRequests.get(key);
+  const baseKey = buildLeafletCacheKey(record);
+  const fullKey = `${baseKey}|full:1`;
+  const key = `${baseKey}|full:${requireFullInsert ? '1' : '0'}`;
+  const activePromise =
+    inFlightRequests.get(key) || (!requireFullInsert ? inFlightRequests.get(fullKey) : undefined);
   if (activePromise) return activePromise;
 
   const promise = (async (): Promise<DrugLeafletData> => {
