@@ -10,6 +10,7 @@ import {
   MapPin,
   Share2,
 } from 'lucide-react';
+import { DEFAULT_BLOG_DOWNLOAD_URL } from '../utils/licensing.ts';
 import { PWAInstallButton } from './PWAInstallButton.tsx';
 
 export type AppRoute =
@@ -222,7 +223,7 @@ export const Navbar: React.FC<NavbarProps> = ({
             )}
           </button>
 
-          <PWAInstallButton downloadUrl={blogDownloadUrl} />
+          <PWAInstallButton downloadUrl={blogDownloadUrl || DEFAULT_BLOG_DOWNLOAD_URL} />
 
           <button
             type="button"

@@ -216,7 +216,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
   const appShareMessage = `اكتشف تطبيق «فهرس الدواء المصري - الدليل الصيدلاني الذكي» للاطلاع على النشرات الطبية الداخلية الكاملة، البدائل، قارئ الروشتات بالذكاء الاصطناعي، ومنبه الجرعات:\n${shareOrigin}`;
   const shareWhatsAppUrl = `https://wa.me/?text=${encodeURIComponent(appShareMessage)}`;
   const shareFacebookUrl = `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(
-    shareOrigin || 'https://magid-nemr.blogspot.com/'
+    shareOrigin || 'https://magid-nemr.blogspot.com/2026/12/blog-post_08.html'
   )}`;
 
   return (
@@ -333,26 +333,56 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
               <ShieldCheck className="h-4 w-4 shrink-0 text-emerald-300" />
               <span>بيانات مرجعية موثوقة · يتطلب صرف العلاج مراجعة الصيدلي أو الطبيب</span>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2.5">
               <a
                 href={shareWhatsAppUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 title="مشاركة عبر واتساب"
                 aria-label="مشاركة عبر واتساب"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-white/15 text-white backdrop-blur-xs transition-colors hover:bg-emerald-500/80"
+                className="relative inline-flex h-10 w-10 items-center justify-center rounded-xl border border-white/25 bg-white/10 text-white backdrop-blur-xs transition-all duration-150 hover:scale-105 hover:border-[#25D366]/70 hover:bg-[#25D366]/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
               >
-                <Share2 className="h-3.5 w-3.5" />
+                <svg
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                  className="h-5 w-5"
+                >
+                  <path
+                    fill="#25D366"
+                    d="M12 2a10 10 0 0 0-8.54 15.2L2 22l4.94-1.4A10 10 0 1 0 12 2Z"
+                  />
+                  <path
+                    fill="#ffffff"
+                    d="M16.58 14.43c-.22-.11-1.3-.64-1.5-.71-.2-.07-.35-.11-.5.11-.14.22-.57.71-.7.86-.13.15-.26.17-.48.06-.22-.11-.93-.34-1.78-1.1-.66-.59-1.1-1.31-1.23-1.53-.13-.22-.01-.34.1-.45.1-.1.22-.26.33-.39.11-.13.15-.22.22-.37.07-.15.04-.28-.02-.39-.06-.11-.5-1.2-.68-1.64-.18-.43-.36-.37-.5-.38h-.43c-.15 0-.39.06-.59.28-.2.22-.77.75-.77 1.84s.79 2.13.9 2.28c.11.15 1.56 2.38 3.77 3.34.53.23.94.36 1.26.47.53.17 1.01.14 1.39.09.42-.06 1.3-.53 1.48-1.04.18-.52.18-.96.13-1.05-.06-.09-.2-.15-.42-.26Z"
+                  />
+                </svg>
+                <span className="pointer-events-none absolute -top-1 -left-1 inline-flex h-4 w-4 items-center justify-center rounded-full bg-white text-slate-800 shadow-xs ring-1 ring-black/10">
+                  <Share2 className="h-2.5 w-2.5" />
+                </span>
               </a>
+
               <a
                 href={shareFacebookUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 title="مشاركة عبر فيسبوك"
                 aria-label="مشاركة عبر فيسبوك"
-                className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-white/15 text-white backdrop-blur-xs transition-colors hover:bg-sky-500/80"
+                className="relative inline-flex h-10 w-10 items-center justify-center rounded-xl border border-white/25 bg-white/10 text-white backdrop-blur-xs transition-all duration-150 hover:scale-105 hover:border-[#1877F2]/70 hover:bg-[#1877F2]/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80"
               >
-                <Share2 className="h-3.5 w-3.5" />
+                <svg
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                  className="h-5 w-5"
+                >
+                  <circle cx="12" cy="12" r="10" fill="#1877F2" />
+                  <path
+                    fill="#ffffff"
+                    d="M15.12 12.75l.46-2.97h-2.85V7.85c0-.81.4-1.6 1.67-1.6h1.3V3.72s-1.18-.2-2.3-.2c-2.35 0-3.88 1.42-3.88 4v2.26H6.92v2.97h2.6v7.18a10.4 10.4 0 0 0 3.21 0v-7.18h2.39Z"
+                  />
+                </svg>
+                <span className="pointer-events-none absolute -top-1 -left-1 inline-flex h-4 w-4 items-center justify-center rounded-full bg-white text-slate-800 shadow-xs ring-1 ring-black/10">
+                  <Share2 className="h-2.5 w-2.5" />
+                </span>
               </a>
             </div>
           </div>

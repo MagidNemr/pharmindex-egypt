@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { Download, ExternalLink, X } from 'lucide-react';
 import { usePWAInstall } from '../hooks/usePWAInstall.ts';
-import { sanitizeBlogDownloadUrl } from '../utils/licensing.ts';
+import { DEFAULT_BLOG_DOWNLOAD_URL, sanitizeBlogDownloadUrl } from '../utils/licensing.ts';
 
 interface MobileInstallBannerProps {
   blogDownloadUrl: string;
@@ -21,7 +21,7 @@ export const MobileInstallBanner: React.FC<MobileInstallBannerProps> = ({ blogDo
     return null;
   }
 
-  const safeDownloadUrl = sanitizeBlogDownloadUrl(blogDownloadUrl);
+  const safeDownloadUrl = sanitizeBlogDownloadUrl(blogDownloadUrl || DEFAULT_BLOG_DOWNLOAD_URL);
 
   const handleDismiss = () => {
     setDismissed(true);

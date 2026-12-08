@@ -1974,7 +1974,7 @@ export const AdminView: React.FC<AdminViewProps> = ({
                   required
                   value={blogUrlInput}
                   onChange={(e) => setBlogUrlInput(e.target.value)}
-                  placeholder="https://magid-nemr.blogspot.com/..."
+                  placeholder="https://magid-nemr.blogspot.com/2026/12/blog-post_08.html"
                   className="font-mono-num h-11 w-full rounded-xl border border-slate-300 bg-slate-50 px-4 text-xs font-bold text-slate-900 focus:border-teal-700 focus:bg-white focus:outline-none sm:text-sm dark:border-slate-700 dark:bg-slate-950 dark:text-white"
                 />
               </div>
