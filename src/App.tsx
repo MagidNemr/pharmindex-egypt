@@ -65,6 +65,7 @@ import {
 } from './utils/pillReminder.ts';
 import { fetchApiJson, StaticHostUnavailableError } from './utils/safeApiFetch.ts';
 import {
+  findFuzzySuggestions,
   getStaticDrugDetail,
   getStaticDrugsAndFacets,
   normalizeArabicSearchText,
@@ -388,6 +389,16 @@ export default function App() {
         return tokens.every((t) => hay.includes(t));
       });
       setDrugs(instant);
+      if (instant.length === 0 && q.length >= 2) {
+        const pool = allCatalogDrugs.filter((d) => {
+          if (dosageFormFilter !== 'all' && d.dosage_form !== dosageFormFilter) return false;
+          if (manufacturerFilter !== 'all' && d.manufacturer !== manufacturerFilter) return false;
+          return true;
+        });
+        setDidYouMeanDrugs(findFuzzySuggestions(pool.length > 0 ? pool : allCatalogDrugs, q, 3));
+      } else {
+        setDidYouMeanDrugs([]);
+      }
     }
     const timer = setTimeout(() => {
       fetchDrugs(false);
