@@ -73,7 +73,7 @@ import {
 } from './utils/staticCatalogFallback.ts';
 
 const FAVORITES_STORAGE_KEY = 'egypt_drug_index_fav_ids';
-const OFFICIAL_BLOG_URL = 'https://magid-nemr.blogspot.com/';
+const OFFICIAL_BLOG_URL = 'https://magid-nemr.blogspot.com/2026/12/blog-post_08.html';
 const DEVELOPER_EMAIL = 'magid.20071@gmail.com';
 
 function readStoredFavoriteIds(): number[] {
