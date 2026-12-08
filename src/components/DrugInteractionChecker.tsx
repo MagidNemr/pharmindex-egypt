@@ -1,19 +1,27 @@
-import React, { useEffect, useId, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   ArrowLeftRight,
   CheckCircle2,
+  ChevronDown,
   Loader2,
+  Pill,
   Plus,
+  Search,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
   Trash2,
+  X,
 } from 'lucide-react';
 import type { Drug, DrugInteractionResult } from '../types.ts';
 import { checkDrugInteractionClient, isClientGeminiConfigured } from '../utils/clientGemini.ts';
 import { fetchApiJson, StaticHostUnavailableError } from '../utils/safeApiFetch.ts';
-import { loadStaticEgyptianDrugs, matchKeywordsInCatalog } from '../utils/staticCatalogFallback.ts';
+import {
+  loadStaticEgyptianDrugs,
+  matchKeywordsInCatalog,
+  normalizeArabicSearchText,
+} from '../utils/staticCatalogFallback.ts';
 
 interface DrugInteractionCheckerProps {
   catalogDrugs: Drug[];
@@ -22,15 +30,261 @@ interface DrugInteractionCheckerProps {
   onBeforeCheck?: () => boolean;
 }
 
+interface DrugComboboxProps {
+  id: string;
+  label: string;
+  value: string;
+  onChange: (nextVal: string) => void;
+  placeholder: string;
+  options: Drug[];
+  required?: boolean;
+  headerAction?: React.ReactNode;
+}
+
+const DrugCombobox: React.FC<DrugComboboxProps> = ({
+  id,
+  label,
+  value,
+  onChange,
+  placeholder,
+  options,
+  required = false,
+  headerAction,
+}) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [open, setOpen] = useState(false);
+  const [highlightedIndex, setHighlightedIndex] = useState(-1);
+
+  useEffect(() => {
+    const handleOutside = (event: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(event.target as Node)) {
+        setOpen(false);
+        setHighlightedIndex(-1);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, []);
+
+  const filteredOptions = useMemo(() => {
+    const normQuery = normalizeArabicSearchText(value);
+    if (!normQuery) {
+      return options.slice(0, 120);
+    }
+
+    const prefixMatches: Drug[] = [];
+    const containsMatches: Drug[] = [];
+
+    for (const drug of options) {
+      const ar = normalizeArabicSearchText(drug.trade_name_ar);
+      const en = normalizeArabicSearchText(drug.trade_name_en);
+      const active = normalizeArabicSearchText(drug.active_ingredient);
+      const sci = normalizeArabicSearchText(drug.scientific_name);
+
+      if (ar.startsWith(normQuery) || en.startsWith(normQuery)) {
+        prefixMatches.push(drug);
+      } else if (
+        ar.includes(normQuery) ||
+        en.includes(normQuery) ||
+        active.includes(normQuery) ||
+        sci.includes(normQuery)
+      ) {
+        containsMatches.push(drug);
+      }
+
+      if (prefixMatches.length + containsMatches.length >= 100 && prefixMatches.length >= 40) {
+        break;
+      }
+    }
+
+    return [...prefixMatches, ...containsMatches].slice(0, 80);
+  }, [options, value]);
+
+  const selectDrug = (drug: Drug) => {
+    const ar = (drug.trade_name_ar || '').trim();
+    const en = (drug.trade_name_en || '').trim();
+    const displayValue = ar && en && ar !== en ? `${ar} (${en})` : ar || en;
+    onChange(displayValue);
+    setOpen(false);
+    setHighlightedIndex(-1);
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (!open && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+      setOpen(true);
+      return;
+    }
+    if (!open) return;
+
+    if (e.key === 'Escape') {
+      setOpen(false);
+      setHighlightedIndex(-1);
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setHighlightedIndex((prev) =>
+        filteredOptions.length === 0 ? -1 : Math.min(prev + 1, filteredOptions.length - 1)
+      );
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setHighlightedIndex((prev) => Math.max(prev - 1, -1));
+    } else if (e.key === 'Enter' && highlightedIndex >= 0 && filteredOptions[highlightedIndex]) {
+      e.preventDefault();
+      selectDrug(filteredOptions[highlightedIndex]);
+    }
+  };
+
+  return (
+    <div ref={containerRef} className="relative space-y-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <label htmlFor={id} className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+          {label}
+        </label>
+        {headerAction}
+      </div>
+
+      <div className="relative">
+        <Search className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+        <input
+          id={id}
+          type="text"
+          role="combobox"
+          aria-expanded={open}
+          aria-autocomplete="list"
+          autoComplete="off"
+          value={value}
+          onFocus={() => setOpen(true)}
+          onClick={() => setOpen(true)}
+          onKeyDown={handleKeyDown}
+          onChange={(e) => {
+            onChange(e.target.value);
+            setOpen(true);
+            setHighlightedIndex(-1);
+          }}
+          placeholder={placeholder}
+          required={required}
+          className="h-11 w-full rounded-xl border border-slate-300 bg-slate-50 pr-9 pl-14 text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:border-teal-700 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white dark:focus:border-teal-500"
+        />
+
+        <div className="absolute left-2 top-1/2 flex -translate-y-1/2 items-center gap-1">
+          {value.trim() && (
+            <button
+              type="button"
+              onClick={() => {
+                onChange('');
+                setOpen(true);
+                setHighlightedIndex(-1);
+              }}
+              aria-label="مسح اسم الدواء"
+              className="rounded-md p-1 text-slate-400 transition-colors hover:bg-slate-200/70 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setOpen((cur) => !cur)}
+            aria-label="عرض قائمة الأدوية"
+            className="rounded-md p-1 text-slate-400 transition-colors hover:bg-slate-200/70 hover:text-slate-700 dark:hover:bg-slate-800 dark:hover:text-slate-200"
+          >
+            <ChevronDown className={`h-4 w-4 transition-transform ${open ? 'rotate-180' : ''}`} />
+          </button>
+        </div>
+      </div>
+
+      {open && (
+        <div
+          role="listbox"
+          className="absolute left-0 right-0 top-full z-40 mt-1.5 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-[0_20px_44px_-12px_rgba(15,23,42,0.22)] dark:border-slate-700 dark:bg-slate-900"
+        >
+          <div className="flex items-center justify-between border-b border-slate-100 bg-slate-50/90 px-3.5 py-2 text-[11px] font-bold text-slate-500 dark:border-slate-800 dark:bg-slate-950/70 dark:text-slate-400">
+            <span>
+              {value.trim()
+                ? `نتائج مطابقة: ${filteredOptions.length}`
+                : `قاعدة الأدوية المسجلة (${options.length} دواء)`}
+            </span>
+            <span className="text-teal-700 dark:text-teal-400">اختر أو اكتب أي دواء يدوياً</span>
+          </div>
+
+          <div className="max-h-64 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+            {value.trim() && (
+              <button
+                type="button"
+                onClick={() => setOpen(false)}
+                className="flex w-full items-center justify-between gap-2 bg-emerald-50/70 px-3.5 py-2.5 text-right text-xs font-bold text-emerald-900 transition-colors hover:bg-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-200 dark:hover:bg-emerald-950/70"
+              >
+                <span className="truncate">استخدام الاسم المكتوب: «{value.trim()}»</span>
+                <span className="shrink-0 rounded-md bg-emerald-600 px-2 py-0.5 text-[10px] font-extrabold text-white">
+                  إدخال حر
+                </span>
+              </button>
+            )}
+
+            {filteredOptions.length === 0 ? (
+              <div className="px-4 py-4 text-center text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                <p className="font-bold text-slate-700 dark:text-slate-200">
+                  لم يُعثر على «{value.trim()}» في القائمة المحلية
+                </p>
+                <p className="mt-0.5">
+                  يمكنك المتابعة والضغط على زر «فحص الأمان والتعارض» وسيقوم الذكاء الاصطناعي بفحصه مباشرة.
+                </p>
+              </div>
+            ) : (
+              filteredOptions.map((drug, idx) => {
+                const isHighlighted = idx === highlightedIndex;
+                return (
+                  <button
+                    key={`${drug.id}-${drug.trade_name_en}`}
+                    type="button"
+                    role="option"
+                    aria-selected={isHighlighted}
+                    onClick={() => selectDrug(drug)}
+                    className={`flex w-full items-start justify-between gap-2.5 px-3.5 py-2.5 text-right transition-colors ${
+                      isHighlighted
+                        ? 'bg-teal-50 dark:bg-teal-950/60'
+                        : 'hover:bg-slate-50 dark:hover:bg-slate-800/80'
+                    }`}
+                  >
+                    <div className="flex min-w-0 items-start gap-2.5">
+                      <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-teal-50 text-teal-700 dark:bg-teal-950 dark:text-teal-300">
+                        <Pill className="h-3.5 w-3.5" />
+                      </span>
+                      <div className="min-w-0">
+                        <p className="truncate font-display text-xs font-extrabold text-slate-900 dark:text-white">
+                          {drug.trade_name_ar}
+                        </p>
+                        <p
+                          className="truncate font-mono-num text-[11px] font-semibold text-teal-700 dark:text-teal-400"
+                          dir="ltr"
+                        >
+                          {drug.trade_name_en}
+                        </p>
+                        {(drug.active_ingredient || drug.strength) && (
+                          <p className="truncate text-[10px] text-slate-500 dark:text-slate-400" dir="ltr">
+                            {drug.active_ingredient}
+                            {drug.strength ? ` · ${drug.strength}` : ''}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
+
 export const DrugInteractionChecker: React.FC<DrugInteractionCheckerProps> = ({
   catalogDrugs,
   initialDrugA,
   compact = false,
   onBeforeCheck,
 }) => {
-  const datalistId = useId();
-  const [drugA, setDrugA] = useState(initialDrugA || 'Panadol Extra');
-  const [drugB, setDrugB] = useState('Cataflam');
+  const [drugA, setDrugA] = useState(initialDrugA || '');
+  const [drugB, setDrugB] = useState('');
   const [drugC, setDrugC] = useState('');
   const [showThirdDrug, setShowThirdDrug] = useState(false);
   const [fallbackCatalog, setFallbackCatalog] = useState<Drug[]>([]);
@@ -46,7 +300,7 @@ export const DrugInteractionChecker: React.FC<DrugInteractionCheckerProps> = ({
   }, [initialDrugA]);
 
   useEffect(() => {
-    if (catalogDrugs.length >= 20 || fallbackCatalog.length > 0) return;
+    if (catalogDrugs.length >= 100 || fallbackCatalog.length > 0) return;
     let cancelled = false;
     loadStaticEgyptianDrugs()
       .then((list) => {
@@ -60,7 +314,19 @@ export const DrugInteractionChecker: React.FC<DrugInteractionCheckerProps> = ({
     };
   }, [catalogDrugs.length, fallbackCatalog.length]);
 
-  const suggestionSource = catalogDrugs.length >= 20 ? catalogDrugs : fallbackCatalog.length > 0 ? fallbackCatalog : catalogDrugs;
+  const suggestionSource = useMemo(() => {
+    const merged = [...catalogDrugs, ...fallbackCatalog];
+    const seen = new Set<string>();
+    const unique: Drug[] = [];
+    for (const d of merged) {
+      const key = `${d.id}|${(d.trade_name_en || '').toLowerCase()}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      unique.push(d);
+    }
+    return unique;
+  }, [catalogDrugs, fallbackCatalog]);
+
   const activeDrugsList = [drugA.trim(), drugB.trim(), showThirdDrug ? drugC.trim() : ''].filter(Boolean);
   const canSubmit = Boolean(drugA.trim() && drugB.trim()) && !checking;
 
@@ -74,11 +340,19 @@ export const DrugInteractionChecker: React.FC<DrugInteractionCheckerProps> = ({
     setResult(null);
 
     const runClientInteraction = async () => {
-      const allCatalog = catalogDrugs.length > 0 ? catalogDrugs : await loadStaticEgyptianDrugs();
+      const allCatalog = suggestionSource.length > 0 ? suggestionSource : await loadStaticEgyptianDrugs();
       const contextParts: string[] = [];
       const seenIds = new Set<number>();
 
-      for (const term of activeDrugsList) {
+      const expandedTerms = activeDrugsList.flatMap((term) => [
+        term,
+        ...term
+          .split(/[()—-]/)
+          .map((part) => part.trim())
+          .filter((part) => part.length >= 2),
+      ]);
+
+      for (const term of expandedTerms) {
         const matches = matchKeywordsInCatalog(allCatalog, [term]).slice(0, 2);
         for (const d of matches) {
           if (seenIds.has(d.id)) continue;
@@ -164,7 +438,7 @@ export const DrugInteractionChecker: React.FC<DrugInteractionCheckerProps> = ({
   return (
     <section
       aria-label="فحص تعارض الأدوية"
-      className={`overflow-hidden rounded-3xl border border-slate-200/90 bg-white shadow-[0_4px_24px_-8px_rgba(15,23,42,0.08)] dark:border-slate-800 dark:bg-slate-900 ${
+      className={`overflow-visible rounded-3xl border border-slate-200/90 bg-white shadow-[0_4px_24px_-8px_rgba(15,23,42,0.08)] dark:border-slate-800 dark:bg-slate-900 ${
         compact ? 'p-5 sm:p-6' : 'p-6'
       }`}
     >
@@ -178,7 +452,7 @@ export const DrugInteractionChecker: React.FC<DrugInteractionCheckerProps> = ({
               فحص تعارض الأدوية
             </h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              أدخل دواءين أو ثلاثة أدوية تتناولها معاً لفحص الأمان والتداخلات الدوائية بالذكاء الاصطناعي
+              اختر من قاعدة الأدوية أو اكتب أي دواء يدوياً لفحص الأمان والتداخلات الدوائية بالذكاء الاصطناعي
             </p>
           </div>
         </div>
@@ -199,52 +473,37 @@ export const DrugInteractionChecker: React.FC<DrugInteractionCheckerProps> = ({
         </div>
       </div>
 
-      <datalist id={datalistId}>
-        {suggestionSource.slice(0, 220).map((d) => (
-          <option key={d.id} value={d.trade_name_en}>
-            {d.trade_name_ar} ({d.active_ingredient})
-          </option>
-        ))}
-      </datalist>
-
       <form onSubmit={handleCheck} className="mt-5 space-y-4">
         <div className={`grid grid-cols-1 gap-3.5 ${showThirdDrug ? 'md:grid-cols-3' : 'sm:grid-cols-2'}`}>
-          <div className="space-y-1.5">
-            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
-              الدواء الأول:
-            </label>
-            <input
-              type="text"
-              list={datalistId}
-              value={drugA}
-              onChange={(e) => setDrugA(e.target.value)}
-              placeholder="مثال: Panadol أو Augmentin"
-              className="h-11 w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 text-sm font-medium text-slate-900 focus:border-teal-700 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-              required
-            />
-          </div>
+          <DrugCombobox
+            id="interaction-drug-a"
+            label="الدواء الأول:"
+            value={drugA}
+            onChange={setDrugA}
+            placeholder="اكتب أو اختر الدواء الأول..."
+            options={suggestionSource}
+            required
+          />
 
-          <div className="space-y-1.5">
-            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
-              الدواء الثاني:
-            </label>
-            <input
-              type="text"
-              list={datalistId}
-              value={drugB}
-              onChange={(e) => setDrugB(e.target.value)}
-              placeholder="مثال: Cataflam أو Aspirin"
-              className="h-11 w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 text-sm font-medium text-slate-900 focus:border-teal-700 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-              required
-            />
-          </div>
+          <DrugCombobox
+            id="interaction-drug-b"
+            label="الدواء الثاني:"
+            value={drugB}
+            onChange={setDrugB}
+            placeholder="اكتب أو اختر الدواء الثاني..."
+            options={suggestionSource}
+            required
+          />
 
           {showThirdDrug && (
-            <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
-                  الدواء الثالث (اختياري):
-                </label>
+            <DrugCombobox
+              id="interaction-drug-c"
+              label="الدواء الثالث (اختياري):"
+              value={drugC}
+              onChange={setDrugC}
+              placeholder="اكتب أو اختر الدواء الثالث..."
+              options={suggestionSource}
+              headerAction={
                 <button
                   type="button"
                   onClick={() => {
@@ -257,16 +516,8 @@ export const DrugInteractionChecker: React.FC<DrugInteractionCheckerProps> = ({
                   <Trash2 className="h-3 w-3" />
                   <span>إزالة</span>
                 </button>
-              </div>
-              <input
-                type="text"
-                list={datalistId}
-                value={drugC}
-                onChange={(e) => setDrugC(e.target.value)}
-                placeholder="مثال: Warfarin أو Concor"
-                className="h-11 w-full rounded-xl border border-slate-300 bg-slate-50 px-3.5 text-sm font-medium text-slate-900 focus:border-teal-700 focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-white"
-              />
-            </div>
+              }
+            />
           )}
         </div>
 
@@ -276,38 +527,29 @@ export const DrugInteractionChecker: React.FC<DrugInteractionCheckerProps> = ({
               <button
                 type="button"
                 onClick={() => setShowThirdDrug(true)}
-                className="inline-flex min-h-[36px] items-center gap-1 rounded-xl border border-dashed border-teal-400 bg-teal-50/70 px-3 py-1.5 font-bold text-teal-800 transition-colors hover:bg-teal-100 dark:border-teal-700 dark:bg-teal-950/40 dark:text-teal-300"
+                className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-dashed border-teal-400 bg-teal-50/70 px-3.5 py-1.5 font-bold text-teal-800 transition-colors hover:bg-teal-100 dark:border-teal-700 dark:bg-teal-950/40 dark:text-teal-300"
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span>إضافة دواء ثالث</span>
               </button>
             )}
 
-            <button
-              type="button"
-              onClick={() => {
-                setDrugA('Aspirin');
-                setDrugB('Ibuprofen');
-                setShowThirdDrug(true);
-                setDrugC('Warfarin');
-              }}
-              className="rounded-lg border border-slate-200 px-2.5 py-1.5 font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-            >
-              مثال: Aspirin + Ibuprofen + Warfarin
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setDrugA('Panadol');
-                setDrugB('Vitamin C');
-                setShowThirdDrug(false);
-                setDrugC('');
-              }}
-              className="rounded-lg border border-slate-200 px-2.5 py-1.5 font-medium text-slate-600 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
-            >
-              مثال: Panadol + Vitamin C
-            </button>
+            {(drugA || drugB || drugC) && (
+              <button
+                type="button"
+                onClick={() => {
+                  setDrugA('');
+                  setDrugB('');
+                  setDrugC('');
+                  setResult(null);
+                  setError(null);
+                }}
+                className="inline-flex min-h-[38px] items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 font-bold text-slate-600 transition-colors hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-300"
+              >
+                <X className="h-3.5 w-3.5" />
+                <span>تفريغ الحقول</span>
+              </button>
+            )}
           </div>
 
           <button
@@ -348,7 +590,7 @@ export const DrugInteractionChecker: React.FC<DrugInteractionCheckerProps> = ({
                   </div>
                   <p className="mt-1.5 text-xs font-medium opacity-90">
                     تم الفحص بين:{' '}
-                    <strong dir="ltr" className="font-mono-num">
+                    <strong className="font-mono-num">
                       {checkedDrugsDisplay.join(' + ')}
                     </strong>
                   </p>

@@ -32,7 +32,6 @@ import { downloadDrugLeafletPdf } from '../utils/leafletPdf.ts';
 import { formatRemainingAr } from '../utils/pillReminder.ts';
 import { buildWhatsAppDrugShareUrl } from '../utils/shareDrug.ts';
 import { AdSlot } from './AdSlot.tsx';
-import { DrugInteractionChecker } from './DrugInteractionChecker.tsx';
 import { DrugLeafletModal, toLeafletTarget, type LeafletTargetDrug } from './DrugLeafletModal.tsx';
 import { DrugVisual, classifyDosageForm } from './DrugVisual.tsx';
 import { MobileInstallBanner } from './MobileInstallBanner.tsx';
@@ -78,7 +77,6 @@ interface CatalogViewProps {
   monetization: Omit<MonetizationSettings, 'admob_app_id' | 'admob_banner_unit_id' | 'updated_at'>;
   onBeforeOpenLeaflet?: () => boolean;
   onAfterCloseLeaflet?: () => void;
-  onBeforeCheckInteraction?: () => boolean;
 }
 
 function getDosageBadgeStyle(form: string): string {
@@ -140,7 +138,6 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
   monetization,
   onBeforeOpenLeaflet,
   onAfterCloseLeaflet,
-  onBeforeCheckInteraction,
 }) => {
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const resultsRef = useRef<HTMLDivElement | null>(null);
@@ -271,15 +268,9 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
         <div className="relative rounded-2xl border border-white/15 bg-white/[0.07] p-5 backdrop-blur-md shadow-inner sm:p-7">
           <div className="flex flex-col items-start justify-between gap-4 lg:flex-row lg:items-center">
             <div className="max-w-3xl">
-              <p className="text-xs font-bold tracking-wide text-emerald-200">
-                فهرس الدواء المصري · الدليل الصيدلاني الذكي
-              </p>
-              <h1 className="font-display mt-2 text-2xl font-extrabold leading-snug text-white sm:text-3xl lg:text-4xl [text-wrap:balance]">
-                دليلك الطبي الذكي للأدوية، البدائل، والنشرة الكاملة
+              <h1 className="font-display text-2xl font-extrabold leading-snug text-white sm:text-3xl lg:text-4xl [text-wrap:balance]">
+                دليلك الطبي الذكي
               </h1>
-              <p className="mt-2.5 max-w-2xl text-xs leading-relaxed text-emerald-50/90 sm:text-sm">
-                محرك بحث ذكي يصحح الأخطاء الإملائية ويوحّد الحروف العربية، مدعوم بالموسوعة الدوائية العالمية وقارئ الروشتات ومنبّه مواعيد الجرعات.
-              </p>
             </div>
 
             <div className="hidden lg:flex items-center gap-3 rounded-2xl border border-white/20 bg-white/10 px-4 py-3 backdrop-blur-sm">
@@ -306,7 +297,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                   type="search"
                   value={searchQuery}
                   onChange={(e) => onSearchChange(e.target.value)}
-                  placeholder="ابحث باسم الدواء عربي/إنجليزي أو المادة الفعالة (مثال: بانادول، اوجمنتين، Concor)..."
+                  placeholder="ابحث عن دواء..."
                   aria-label="ابحث عن دواء"
                   className="h-11 w-full min-w-0 rounded-xl bg-transparent pr-11 pl-3 text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none sm:h-12 dark:text-white"
                 />
@@ -343,38 +334,39 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
               <span>بيانات مرجعية موثوقة · يتطلب صرف العلاج مراجعة الصيدلي أو الطبيب</span>
             </div>
             <div className="flex items-center gap-2">
-              <span className="font-semibold text-white">شارك التطبيق:</span>
               <a
                 href={shareWhatsAppUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 rounded-lg bg-white/15 px-2.5 py-1 font-bold text-white backdrop-blur-xs transition-colors hover:bg-emerald-500/80"
+                title="مشاركة عبر واتساب"
+                aria-label="مشاركة عبر واتساب"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-white/15 text-white backdrop-blur-xs transition-colors hover:bg-emerald-500/80"
               >
-                <Share2 className="h-3 w-3" />
-                <span>واتساب</span>
+                <Share2 className="h-3.5 w-3.5" />
               </a>
               <a
                 href={shareFacebookUrl}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center gap-1 rounded-lg bg-white/15 px-2.5 py-1 font-bold text-white backdrop-blur-xs transition-colors hover:bg-sky-500/80"
+                title="مشاركة عبر فيسبوك"
+                aria-label="مشاركة عبر فيسبوك"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg bg-white/15 text-white backdrop-blur-xs transition-colors hover:bg-sky-500/80"
               >
-                <Share2 className="h-3 w-3" />
-                <span>فيسبوك</span>
+                <Share2 className="h-3.5 w-3.5" />
               </a>
             </div>
           </div>
         </div>
       </section>
 
-      {/* 2. Luxury Crisp-White Medical Service Cards Grid */}
+      {/* 2. Unified Crisp-White Medical Service Cards Grid */}
       <section aria-label="الوصول السريع للخدمات الذكية">
         <div className="grid grid-cols-2 gap-3.5 sm:gap-4 lg:grid-cols-3">
           {/* Card 1: AI Prescription Reader */}
           <button
             type="button"
             onClick={onOpenPrescriptionReader}
-            className="card-tactile group flex flex-col justify-between rounded-2xl p-5 text-right hover:border-teal-400/70 sm:p-6 dark:hover:border-teal-500/60"
+            className="card-tactile group flex h-full flex-col justify-between rounded-2xl p-5 text-right hover:border-teal-400/70 sm:p-6 dark:hover:border-teal-500/60"
           >
             <div className="flex h-13 w-13 items-center justify-center rounded-2xl bg-gradient-to-br from-emerald-50 via-teal-50 to-emerald-100 text-teal-700 ring-1 ring-teal-200/70 transition-transform duration-200 group-hover:scale-105 dark:from-emerald-950/80 dark:to-teal-900/60 dark:text-emerald-300 dark:ring-teal-800/60">
               <FileText className="h-6 w-6" />
@@ -393,7 +385,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
           <button
             type="button"
             onClick={() => setShowCheapestModal(true)}
-            className="card-tactile group flex flex-col justify-between rounded-2xl p-5 text-right hover:border-amber-400/70 sm:p-6 dark:hover:border-amber-500/60"
+            className="card-tactile group flex h-full flex-col justify-between rounded-2xl p-5 text-right hover:border-amber-400/70 sm:p-6 dark:hover:border-amber-500/60"
           >
             <div className="flex h-13 w-13 items-center justify-center rounded-2xl bg-gradient-to-br from-amber-50 via-orange-50 to-amber-100 text-amber-700 ring-1 ring-amber-200/70 transition-transform duration-200 group-hover:scale-105 dark:from-amber-950/80 dark:to-orange-900/60 dark:text-amber-300 dark:ring-amber-800/60">
               <ArrowLeftRight className="h-6 w-6" />
@@ -417,7 +409,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                 resultsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
               }, 120);
             }}
-            className="card-tactile group flex flex-col justify-between rounded-2xl p-5 text-right hover:border-sky-400/70 sm:p-6 dark:hover:border-sky-500/60"
+            className="card-tactile group flex h-full flex-col justify-between rounded-2xl p-5 text-right hover:border-sky-400/70 sm:p-6 dark:hover:border-sky-500/60"
           >
             <div className="flex items-center justify-between">
               <div className="flex h-13 w-13 items-center justify-center rounded-2xl bg-gradient-to-br from-sky-50 via-cyan-50 to-blue-100 text-sky-700 ring-1 ring-sky-200/70 transition-transform duration-200 group-hover:scale-105 dark:from-sky-950/80 dark:to-blue-900/60 dark:text-sky-300 dark:ring-sky-800/60">
@@ -443,7 +435,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
           <button
             type="button"
             onClick={onOpenPediatricCalculator}
-            className="card-tactile group flex flex-col justify-between rounded-2xl p-5 text-right hover:border-rose-400/70 sm:p-6 dark:hover:border-rose-500/60"
+            className="card-tactile group flex h-full flex-col justify-between rounded-2xl p-5 text-right hover:border-rose-400/70 sm:p-6 dark:hover:border-rose-500/60"
           >
             <div className="flex h-13 w-13 items-center justify-center rounded-2xl bg-gradient-to-br from-rose-50 via-pink-50 to-rose-100 text-rose-700 ring-1 ring-rose-200/70 transition-transform duration-200 group-hover:scale-105 dark:from-rose-950/80 dark:to-pink-900/60 dark:text-rose-300 dark:ring-rose-800/60">
               <Baby className="h-6 w-6" />
@@ -462,7 +454,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
           <button
             type="button"
             onClick={onOpenInteractionChecker}
-            className="card-tactile group flex flex-col justify-between rounded-2xl p-5 text-right hover:border-red-400/70 sm:p-6 dark:hover:border-red-500/60"
+            className="card-tactile group flex h-full flex-col justify-between rounded-2xl p-5 text-right hover:border-red-400/70 sm:p-6 dark:hover:border-red-500/60"
           >
             <div className="flex h-13 w-13 items-center justify-center rounded-2xl bg-gradient-to-br from-red-50 via-rose-50 to-red-100 text-red-700 ring-1 ring-red-200/70 transition-transform duration-200 group-hover:scale-105 dark:from-red-950/80 dark:to-rose-900/60 dark:text-red-300 dark:ring-red-800/60">
               <ShieldAlert className="h-6 w-6" />
@@ -481,7 +473,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
           <button
             type="button"
             onClick={onOpenMedicalRadar}
-            className="card-tactile group flex flex-col justify-between rounded-2xl p-5 text-right hover:border-teal-400/70 sm:p-6 dark:hover:border-teal-500/60"
+            className="card-tactile group flex h-full flex-col justify-between rounded-2xl p-5 text-right hover:border-teal-400/70 sm:p-6 dark:hover:border-teal-500/60"
           >
             <div className="flex h-13 w-13 items-center justify-center rounded-2xl bg-gradient-to-br from-teal-50 via-cyan-50 to-emerald-100 text-teal-700 ring-1 ring-teal-200/70 transition-transform duration-200 group-hover:scale-105 dark:from-teal-950/80 dark:to-cyan-900/60 dark:text-teal-300 dark:ring-teal-800/60">
               <MapPin className="h-6 w-6" />
@@ -495,125 +487,112 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
               </p>
             </div>
           </button>
-        </div>
 
-        {/* Featured Smart Lab Reader Card */}
-        <button
-          type="button"
-          onClick={onOpenLabReader}
-          className="card-tactile group mt-3.5 flex w-full items-center justify-between gap-4 rounded-2xl border-cyan-200/90 bg-gradient-to-l from-cyan-50/70 via-white to-teal-50/60 p-4 text-right hover:border-cyan-400 sm:p-5 dark:border-cyan-900/60 dark:from-cyan-950/40 dark:via-slate-900 dark:to-teal-950/40"
-        >
-          <div className="flex items-center gap-3.5">
-            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-cyan-600 to-teal-700 text-white shadow-md transition-transform group-hover:scale-105">
-              <FlaskConical className="h-6 w-6" />
-            </div>
-            <div>
-              <h2 className="font-display text-sm font-extrabold text-slate-900 sm:text-base dark:text-white">
-                قارئ التحاليل الطبية الذكي
-              </h2>
-              <p className="mt-0.5 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                صوّر ورقة التحليل لاستخراج القيم والمعدل الطبيعي المطبوع بالورقة وشرح وظيفة كل تحليل في الجسم بأمان تام
-              </p>
-            </div>
-          </div>
-          <span className="btn-3d-emerald hidden sm:inline-flex shrink-0 items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-extrabold">
-            <span>قراءة تحليل الآن</span>
-            <ArrowLeft className="h-3.5 w-3.5" />
-          </span>
-        </button>
-      </section>
-
-      {/* Interactive 2-or-3 Drug Interaction Checker */}
-      <DrugInteractionChecker
-        catalogDrugs={sourceCatalog}
-        compact
-        onBeforeCheck={onBeforeCheckInteraction}
-      />
-
-      {/* Filter Bar */}
-      <section
-        ref={resultsRef}
-        aria-label="تصفية النتائج"
-        className="flex flex-col gap-4 border-b border-slate-200 pb-5 md:flex-row md:items-center md:justify-between dark:border-slate-800"
-      >
-        <div className="flex flex-wrap items-center gap-1.5 rounded-xl bg-slate-100 p-1 dark:bg-slate-900">
-          {quickForms.map((form) => {
-            const active = dosageFormFilter === form;
-            return (
-              <button
-                key={form}
-                type="button"
-                onClick={() => onDosageFormChange(form)}
-                className={`rounded-lg px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 min-h-[36px] ${
-                  active
-                    ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
-                    : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
-                }`}
-              >
-                {form === 'all' ? 'جميع الأشكال الدوائية' : form}
-              </button>
-            );
-          })}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-3">
+          {/* Card 7: Smart Lab Reader (Uniform Card Dimensions) */}
           <button
             type="button"
-            onClick={() => (showFavoritesOnly ? onShowAllDrugs() : onToggleFavoritesFilter())}
-            className={`inline-flex h-10 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors ${
-              showFavoritesOnly
-                ? 'border-rose-500 bg-rose-50 text-rose-700 dark:border-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
-                : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
-            }`}
+            onClick={onOpenLabReader}
+            className="card-tactile group flex h-full flex-col justify-between rounded-2xl p-5 text-right hover:border-cyan-400/70 sm:p-6 dark:hover:border-cyan-500/60"
           >
-            <Heart
-              className={`h-3.5 w-3.5 ${showFavoritesOnly || favoriteIds.length > 0 ? 'fill-rose-500 text-rose-500' : ''}`}
-            />
-            <span>أدويتي</span>
-            <span className="font-mono-num">({favoriteIds.length})</span>
+            <div className="flex h-13 w-13 items-center justify-center rounded-2xl bg-gradient-to-br from-cyan-50 via-sky-50 to-teal-100 text-cyan-700 ring-1 ring-cyan-200/70 transition-transform duration-200 group-hover:scale-105 dark:from-cyan-950/80 dark:to-teal-900/60 dark:text-cyan-300 dark:ring-cyan-800/60">
+              <FlaskConical className="h-6 w-6" />
+            </div>
+            <div className="mt-4">
+              <h2 className="font-display text-sm font-extrabold text-slate-900 transition-colors group-hover:text-cyan-700 sm:text-base dark:text-white dark:group-hover:text-cyan-400">
+                قارئ التحاليل الطبية الذكي
+              </h2>
+              <p className="mt-1.5 text-xs leading-relaxed text-slate-500 dark:text-slate-400">
+                صوّر ورقة التحليل لاستخراج القيم والمعدل الطبيعي وشرح كل تحليل بدقة
+              </p>
+            </div>
           </button>
-
-          <div className="flex items-center gap-2">
-            <Building2 className="h-4 w-4 text-slate-400" />
-            <select
-              value={manufacturerFilter}
-              onChange={(e) => onManufacturerChange(e.target.value)}
-              aria-label="تصفية حسب الشركة المصنعة"
-              className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 focus:border-teal-700 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
-            >
-              <option value="all">كل الشركات المصنعة</option>
-              {manufacturers.map((m) => (
-                <option key={m} value={m}>
-                  {m}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          {searchQuery.trim().length >= 2 && (
-            <button
-              type="button"
-              onClick={onForceGlobalSearch}
-              disabled={globalSearching}
-              className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-teal-700/30 bg-teal-50 px-3 text-xs font-semibold text-teal-800 hover:bg-teal-100 disabled:opacity-60 dark:border-teal-700 dark:bg-teal-950/60 dark:text-teal-300"
-            >
-              <Globe className="h-3.5 w-3.5" />
-              <span>{globalSearching ? 'جاري البحث عالمياً...' : 'توسيع البحث في القواعد الدوائية العالمية'}</span>
-            </button>
-          )}
-
-          {hasActiveFilters && (
-            <button
-              type="button"
-              onClick={onResetFilters}
-              className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              <span>إعادة ضبط</span>
-            </button>
-          )}
         </div>
       </section>
+
+      <div ref={resultsRef} className="scroll-mt-24 space-y-5">
+        {/* Filter Bar — Shown only when search or filter is active */}
+        {hasActiveFilters && (
+          <section
+            aria-label="تصفية النتائج"
+            className="flex flex-col gap-4 border-b border-slate-200 pb-5 md:flex-row md:items-center md:justify-between dark:border-slate-800"
+          >
+            <div className="flex flex-wrap items-center gap-1.5 rounded-xl bg-slate-100 p-1 dark:bg-slate-900">
+              {quickForms.map((form) => {
+                const active = dosageFormFilter === form;
+                return (
+                  <button
+                    key={form}
+                    type="button"
+                    onClick={() => onDosageFormChange(form)}
+                    className={`rounded-lg px-3 py-2 text-xs font-medium transition-colors whitespace-nowrap shrink-0 min-h-[36px] ${
+                      active
+                        ? 'bg-white text-slate-900 shadow-xs dark:bg-slate-800 dark:text-white'
+                        : 'text-slate-600 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white'
+                    }`}
+                  >
+                    {form === 'all' ? 'جميع الأشكال الدوائية' : form}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={() => (showFavoritesOnly ? onShowAllDrugs() : onToggleFavoritesFilter())}
+                className={`inline-flex h-10 items-center gap-1.5 rounded-lg border px-3 text-xs font-semibold transition-colors ${
+                  showFavoritesOnly
+                    ? 'border-rose-500 bg-rose-50 text-rose-700 dark:border-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                    : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200'
+                }`}
+              >
+                <Heart
+                  className={`h-3.5 w-3.5 ${showFavoritesOnly || favoriteIds.length > 0 ? 'fill-rose-500 text-rose-500' : ''}`}
+                />
+                <span>أدويتي</span>
+                <span className="font-mono-num">({favoriteIds.length})</span>
+              </button>
+
+              <div className="flex items-center gap-2">
+                <Building2 className="h-4 w-4 text-slate-400" />
+                <select
+                  value={manufacturerFilter}
+                  onChange={(e) => onManufacturerChange(e.target.value)}
+                  aria-label="تصفية حسب الشركة المصنعة"
+                  className="h-10 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 focus:border-teal-700 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                >
+                  <option value="all">كل الشركات المصنعة</option>
+                  {manufacturers.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {searchQuery.trim().length >= 2 && (
+                <button
+                  type="button"
+                  onClick={onForceGlobalSearch}
+                  disabled={globalSearching}
+                  className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-teal-700/30 bg-teal-50 px-3 text-xs font-semibold text-teal-800 hover:bg-teal-100 disabled:opacity-60 dark:border-teal-700 dark:bg-teal-950/60 dark:text-teal-300"
+                >
+                  <Globe className="h-3.5 w-3.5" />
+                  <span>{globalSearching ? 'جاري البحث عالمياً...' : 'توسيع البحث في القواعد الدوائية العالمية'}</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={onResetFilters}
+                className="inline-flex h-10 items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>إعادة ضبط</span>
+              </button>
+            </div>
+          </section>
+        )}
 
       {/* Smart Fuzzy Search / Did You Mean Suggestion Banner */}
       {hasActiveFilters && didYouMeanDrugs.length > 0 && (
@@ -746,7 +725,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
             اكتب اسم الدواء في خانة البحث بالأعلى أو امسح العلبة لعرض التفاصيل والبدائل
           </h2>
           <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
-            أو اختر الشكل الدوائي أو الشركة المصنعة أو افتح «أدويتي» من شريط التصفية أعلاه لعرض الأدوية فوراً
+            ابدأ بكتابة أي حرف في خانة البحث لعرض الأدوية المطابقة وفلاتر التصفية فوراً
           </p>
           <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
             <button
@@ -1246,6 +1225,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
           )}
         </>
       )}
+      </div>
 
       {/* Alternatives & Equivalents Modal */}
       {showCheapestModal && (

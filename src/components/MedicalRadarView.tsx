@@ -1,8 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as maplibregl from 'maplibre-gl';
 import {
-  AlertCircle,
-  CheckCircle2,
   ChevronDown,
   Clock,
   Crosshair,
@@ -16,6 +14,7 @@ import {
   Phone,
   Pill,
   RefreshCw,
+  Search,
 } from 'lucide-react';
 import type { MedicalPlace, RadarCategory } from '../types.ts';
 
@@ -63,8 +62,40 @@ const OVERPASS_ENDPOINTS = [
   'https://overpass.private.coffee/api/interpreter',
 ];
 
-const OVERPASS_BUSY_MESSAGE =
-  'خادم الخرائط مزدحم حالياً، اضغط إعادة المحاولة أو افتح الخريطة مباشرة';
+const RADAR_CACHE_TTL_MS = 15 * 60 * 1000;
+const RADAR_STORAGE_PREFIX = 'pharmindex_radar_cache_v2:';
+
+interface CachedRadarEntry {
+  places: MedicalPlace[];
+  radiusKm: number;
+  cachedAt: number;
+}
+
+function readPersistentRadarCache(cacheKey: string): CachedRadarEntry | null {
+  try {
+    const raw = localStorage.getItem(`${RADAR_STORAGE_PREFIX}${cacheKey}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as CachedRadarEntry;
+    if (!parsed || !Array.isArray(parsed.places) || typeof parsed.cachedAt !== 'number') {
+      return null;
+    }
+    if (Date.now() - parsed.cachedAt > RADAR_CACHE_TTL_MS) {
+      localStorage.removeItem(`${RADAR_STORAGE_PREFIX}${cacheKey}`);
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writePersistentRadarCache(cacheKey: string, entry: CachedRadarEntry): void {
+  try {
+    localStorage.setItem(`${RADAR_STORAGE_PREFIX}${cacheKey}`, JSON.stringify(entry));
+  } catch {
+    // Ignore storage quota limitations cleanly
+  }
+}
 
 const VECTOR_3D_STYLE_URL = 'https://tiles.openfreemap.org/styles/liberty';
 
@@ -143,7 +174,7 @@ function buildDirectWhatsAppUrl(place: MedicalPlace): string | null {
 
 function buildOverpassQuery(category: RadarCategory, lat: number, lng: number, radiusMeters: number): string {
   if (category === 'pharmacy') {
-    return `[out:json][timeout:20];(
+    return `[out:json][timeout:10];(
       node["amenity"="pharmacy"](around:${radiusMeters},${lat},${lng});
       way["amenity"="pharmacy"](around:${radiusMeters},${lat},${lng});
       node["healthcare"="pharmacy"](around:${radiusMeters},${lat},${lng});
@@ -151,7 +182,7 @@ function buildOverpassQuery(category: RadarCategory, lat: number, lng: number, r
     );out center tags;`;
   }
   if (category === 'lab') {
-    return `[out:json][timeout:20];(
+    return `[out:json][timeout:10];(
       node["healthcare"="laboratory"](around:${radiusMeters},${lat},${lng});
       way["healthcare"="laboratory"](around:${radiusMeters},${lat},${lng});
       node["healthcare"="sample_collection"](around:${radiusMeters},${lat},${lng});
@@ -162,7 +193,7 @@ function buildOverpassQuery(category: RadarCategory, lat: number, lng: number, r
       way["name"~"معمل|مختبر|تحاليل|البرج|المختبر|ألفا|كايرو لاب|رويال لاب|سبيد لاب|Al Borg|Al Mokhtabar|Alfa Lab",i](around:${radiusMeters},${lat},${lng});
     );out center tags;`;
   }
-  return `[out:json][timeout:20];(
+  return `[out:json][timeout:10];(
     node["amenity"="hospital"](around:${radiusMeters},${lat},${lng});
     way["amenity"="hospital"](around:${radiusMeters},${lat},${lng});
     node["healthcare"="hospital"](around:${radiusMeters},${lat},${lng});
@@ -189,7 +220,7 @@ async function queryOverpass(
 
   for (const endpoint of OVERPASS_ENDPOINTS) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 14000);
+    const timer = setTimeout(() => controller.abort(), 6000);
     try {
       const res = await fetch(endpoint, {
         method: 'POST',
@@ -216,13 +247,13 @@ async function queryOverpass(
       }
       return data.elements;
     } catch {
-      // Automatically try the next Overpass mirror if timeout, network error, or invalid payload occurs
+      // Automatically try the next Overpass mirror if timeout (6s), network error, or invalid payload occurs
     } finally {
       clearTimeout(timer);
     }
   }
 
-  throw new Error(OVERPASS_BUSY_MESSAGE);
+  throw new Error('SERVER_BUSY');
 }
 
 function parsePlaces(
@@ -311,10 +342,10 @@ function matchGovernorateFromText(text: string): GovernoratePreset | null {
 async function reverseGeocodeArabic(
   lat: number,
   lng: number
-): Promise<{ formattedAddress: string; governorate: GovernoratePreset }> {
+): Promise<{ formattedAddress: string; districtName: string; governorate: GovernoratePreset }> {
   const nearestGov = findNearestGovernorate(lat, lng);
 
-  // 1. Primary Arabic Reverse Geocoding (Street / Neighbourhood / Governorate)
+  // 1. Primary Arabic Reverse Geocoding (Neighbourhood / District / Governorate)
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 4500);
@@ -336,28 +367,30 @@ async function reverseGeocodeArabic(
           display_name?: string;
         };
         const addr = data.address || {};
-        const streetOrDistrict =
-          addr.road ||
+        const districtName = (
           addr.neighbourhood ||
           addr.suburb ||
           addr.city_district ||
           addr.town ||
           addr.village ||
-          '';
+          addr.road ||
+          ''
+        ).trim();
         const stateRaw = addr.state || addr.governorate || addr.city || addr.county || '';
         const matchedGov =
           matchGovernorateFromText(stateRaw) ||
           matchGovernorateFromText(data.display_name || '') ||
           nearestGov;
-        const cleanGovLabel = stateRaw ? stateRaw.replace(/^محافظة\s*/g, '').trim() : matchedGov.name;
-        const parts = [streetOrDistrict.trim(), cleanGovLabel].filter(Boolean);
-        const uniqueParts = parts.filter((part, idx) => parts.indexOf(part) === idx);
-        if (uniqueParts.length > 0) {
-          return {
-            formattedAddress: uniqueParts.join('، '),
-            governorate: matchedGov,
-          };
-        }
+        const cleanDistrict =
+          districtName && districtName !== matchedGov.name ? districtName : '';
+        const formattedAddress = cleanDistrict
+          ? `محافظة ${matchedGov.name} - منطقة ${cleanDistrict}`
+          : `محافظة ${matchedGov.name}`;
+        return {
+          formattedAddress,
+          districtName: cleanDistrict,
+          governorate: matchedGov,
+        };
       }
     }
   } catch {
@@ -384,14 +417,14 @@ async function reverseGeocodeArabic(
       const district = (data.locality || data.city || '').trim();
       const subdiv = (data.principalSubdivision || '').replace(/^محافظة\s*/g, '').trim();
       const matchedGov = matchGovernorateFromText(subdiv) || matchGovernorateFromText(district) || nearestGov;
-      const parts = [district, subdiv || matchedGov.name].filter(Boolean);
-      const uniqueParts = parts.filter((part, idx) => parts.indexOf(part) === idx);
-      if (uniqueParts.length > 0) {
-        return {
-          formattedAddress: uniqueParts.join('، '),
-          governorate: matchedGov,
-        };
-      }
+      const cleanDistrict = district && district !== matchedGov.name ? district : '';
+      return {
+        formattedAddress: cleanDistrict
+          ? `محافظة ${matchedGov.name} - منطقة ${cleanDistrict}`
+          : `محافظة ${matchedGov.name}`,
+        districtName: cleanDistrict,
+        governorate: matchedGov,
+      };
     }
   } catch {
     // Gracefully fall back to nearest governorate name
@@ -399,17 +432,54 @@ async function reverseGeocodeArabic(
 
   return {
     formattedAddress: `محافظة ${nearestGov.name}`,
+    districtName: '',
     governorate: nearestGov,
   };
+}
+
+async function geocodeAreaInGovernorate(
+  areaText: string,
+  govName: string
+): Promise<{ lat: number; lng: number; label: string } | null> {
+  const cleanArea = areaText.trim();
+  if (cleanArea.length < 2) return null;
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4500);
+    const q = `${cleanArea}، ${govName}، مصر`;
+    const res = await fetch(
+      `https://nominatim.openstreetmap.org/search?format=jsonv2&q=${encodeURIComponent(
+        q
+      )}&accept-language=ar&limit=1&countrycodes=eg`,
+      {
+        headers: { Accept: 'application/json' },
+        signal: controller.signal,
+      }
+    );
+    clearTimeout(timer);
+    if (!res.ok) return null;
+    const raw = (await res.text()).trim();
+    if (!raw.startsWith('[')) return null;
+    const items = JSON.parse(raw) as Array<{ lat?: string; lon?: string }>;
+    const first = items[0];
+    if (!first?.lat || !first?.lon) return null;
+    const lat = Number(first.lat);
+    const lng = Number(first.lon);
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+    return {
+      lat,
+      lng,
+      label: `${cleanArea}، ${govName}`,
+    };
+  } catch {
+    return null;
+  }
 }
 
 const CATEGORY_TABS: {
   id: RadarCategory;
   label: string;
   shortLabel: string;
-  comprehensiveTitle: string;
-  comprehensiveButton: string;
-  mapsSearchQuery: string;
   pinBg: string;
   icon: React.ComponentType<{ className?: string }>;
 }[] = [
@@ -417,19 +487,13 @@ const CATEGORY_TABS: {
     id: 'pharmacy',
     label: '💊 أقرب صيدليات',
     shortLabel: 'أقرب صيدليات',
-    comprehensiveTitle: 'عرض شامل لكافة الصيدليات في نطاق موقعك الحقيقي',
-    comprehensiveButton: 'فتح كافة الصيدليات القريبة على خرائط جوجل',
-    mapsSearchQuery: 'pharmacy',
-    pinBg: '#0f766e',
+    pinBg: '#047857',
     icon: Pill,
   },
   {
     id: 'lab',
     label: '🔬 أقرب معامل تحاليل',
     shortLabel: 'معامل تحاليل',
-    comprehensiveTitle: 'عرض شامل لكافة معامل التحاليل في نطاق موقعك الحقيقي',
-    comprehensiveButton: 'فتح كافة معامل التحاليل القريبة على خرائط جوجل',
-    mapsSearchQuery: 'medical lab',
     pinBg: '#0284c7',
     icon: FlaskConical,
   },
@@ -437,9 +501,6 @@ const CATEGORY_TABS: {
     id: 'hospital',
     label: '🏥 أقرب مستشفيات',
     shortLabel: 'مستشفيات',
-    comprehensiveTitle: 'عرض شامل لكافة المستشفيات في نطاق موقعك الحقيقي',
-    comprehensiveButton: 'فتح كافة المستشفيات القريبة على خرائط جوجل',
-    mapsSearchQuery: 'hospital',
     pinBg: '#e11d48',
     icon: Hospital,
   },
@@ -448,6 +509,10 @@ const CATEGORY_TABS: {
 export const MedicalRadarView: React.FC = () => {
   const [activeCategory, setActiveCategory] = useState<RadarCategory>('pharmacy');
   const [selectedGovernorateId, setSelectedGovernorateId] = useState<string>(EGYPT_GOVERNORATES[0].id);
+  const [areaQuery, setAreaQuery] = useState<string>('');
+  const [committedArea, setCommittedArea] = useState<string>('');
+  const [searchingArea, setSearchingArea] = useState(false);
+  const [hasResolvedLocation, setHasResolvedLocation] = useState(false);
   const [coords, setCoords] = useState<{ lat: number; lng: number; label: string; isGps: boolean }>({
     lat: EGYPT_GOVERNORATES[0].lat,
     lng: EGYPT_GOVERNORATES[0].lng,
@@ -455,64 +520,73 @@ export const MedicalRadarView: React.FC = () => {
     isGps: false,
   });
   const [gpsLoading, setGpsLoading] = useState(false);
-  const [gpsDetectedAddress, setGpsDetectedAddress] = useState<string | null>(null);
-  const [gpsStatusMsg, setGpsStatusMsg] = useState<string>('يتم تحديد موقعك أو اختيار محافظتك من القائمة');
+  const [gpsDetectedDistrict, setGpsDetectedDistrict] = useState<string | null>(null);
 
   const [places, setPlaces] = useState<MedicalPlace[]>([]);
   const [activeRadiusKm, setActiveRadiusKm] = useState<number>(5);
   const [loadingPlaces, setLoadingPlaces] = useState(false);
-  const [placesError, setPlacesError] = useState<string | null>(null);
+  const [serverBusyFallback, setServerBusyFallback] = useState(false);
   const [selectedPlaceId, setSelectedPlaceId] = useState<string | null>(null);
 
-  const cacheRef = useRef<Map<string, { places: MedicalPlace[]; radiusKm: number }>>(new Map());
+  const cacheRef = useRef<Map<string, CachedRadarEntry>>(new Map());
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapInstanceRef = useRef<maplibregl.Map | null>(null);
   const markersRef = useRef<maplibregl.Marker[]>([]);
   const markerByIdRef = useRef<Map<string, maplibregl.Marker>>(new Map());
   const fallbackAppliedRef = useRef(false);
 
+  const activeGovernorate = useMemo(
+    () => EGYPT_GOVERNORATES.find((g) => g.id === selectedGovernorateId) || EGYPT_GOVERNORATES[0],
+    [selectedGovernorateId]
+  );
+
   const requestGpsLocation = useCallback(() => {
     if (typeof navigator === 'undefined' || !navigator.geolocation) {
-      setGpsStatusMsg('المتصفح لا يدعم تحديد الموقع التلقائي؛ يمكنك اختيار المحافظة من القائمة.');
       return;
     }
-    setGpsLoading(true);
-    setGpsStatusMsg('جاري تحديد موقعك الحالي بدقة عبر GPS...');
-    navigator.geolocation.getCurrentPosition(
-      (pos) => {
-        const lat = pos.coords.latitude;
-        const lng = pos.coords.longitude;
-        setGpsLoading(false);
-        setSelectedPlaceId(null);
-        setGpsDetectedAddress('جاري قراءة اسم الشارع والمحافظة...');
-        setCoords({
-          lat,
-          lng,
-          label: 'موقعك الحالي (GPS)',
-          isGps: true,
-        });
-        setGpsStatusMsg('تم التقاط إحداثيات موقعك بدقة وعرض أقرب الخدمات الطبية في نطاق 5 كم');
 
-        void reverseGeocodeArabic(lat, lng).then(({ formattedAddress, governorate }) => {
-          setSelectedGovernorateId(governorate.id);
-          setGpsDetectedAddress(formattedAddress);
-          setCoords((prev) =>
-            prev.isGps
-              ? {
-                  ...prev,
-                  label: formattedAddress,
-                }
-              : prev
-          );
-        });
-      },
-      () => {
-        setGpsLoading(false);
-        setGpsDetectedAddress(null);
-        setGpsStatusMsg('تعذر الوصول للـ GPS تلقائياً؛ يمكنك اختيار محافظتك من القائمة أو السماح بالموقع.');
-      },
-      { enableHighAccuracy: true, timeout: 10000, maximumAge: 30000 }
-    );
+    setGpsLoading(true);
+
+    try {
+      navigator.geolocation.getCurrentPosition(
+        (pos) => {
+          const lat = pos.coords.latitude;
+          const lng = pos.coords.longitude;
+          setGpsLoading(false);
+          setSelectedPlaceId(null);
+          setAreaQuery('');
+          setCommittedArea('');
+          setGpsDetectedDistrict(null);
+          setHasResolvedLocation(true);
+          setCoords({
+            lat,
+            lng,
+            label: 'موقعك الحالي (GPS)',
+            isGps: true,
+          });
+
+          void reverseGeocodeArabic(lat, lng).then(({ formattedAddress, districtName, governorate }) => {
+            setSelectedGovernorateId(governorate.id);
+            setGpsDetectedDistrict(districtName || null);
+            setCoords((prev) =>
+              prev.isGps
+                ? {
+                    ...prev,
+                    label: formattedAddress,
+                  }
+                : prev
+            );
+          });
+        },
+        () => {
+          setGpsLoading(false);
+          setGpsDetectedDistrict(null);
+        },
+        { enableHighAccuracy: true, timeout: 8000, maximumAge: 60000 }
+      );
+    } catch {
+      setGpsLoading(false);
+    }
   }, []);
 
   useEffect(() => {
@@ -524,52 +598,97 @@ export const MedicalRadarView: React.FC = () => {
     if (!gov) return;
     setSelectedGovernorateId(gov.id);
     setSelectedPlaceId(null);
-    setGpsDetectedAddress(null);
+    setGpsDetectedDistrict(null);
+    setAreaQuery('');
+    setCommittedArea('');
+    setHasResolvedLocation(true);
     setCoords({
       lat: gov.lat,
       lng: gov.lng,
       label: `محافظة ${gov.name}`,
       isGps: false,
     });
-    setGpsStatusMsg(`عرض أقرب الخدمات الطبية في نطاق 5 كم حول محافظة ${gov.name}`);
+  };
+
+  const handleAreaSearchSubmit = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    const clean = areaQuery.trim();
+    if (clean.length < 2) {
+      handleSelectGovernorate(selectedGovernorateId);
+      return;
+    }
+    setSearchingArea(true);
+    setSelectedPlaceId(null);
+    setGpsDetectedDistrict(null);
+    const resolved = await geocodeAreaInGovernorate(clean, activeGovernorate.name);
+    setSearchingArea(false);
+    setCommittedArea(clean);
+    setHasResolvedLocation(true);
+    if (resolved) {
+      setCoords({
+        lat: resolved.lat,
+        lng: resolved.lng,
+        label: `محافظة ${activeGovernorate.name} - منطقة ${clean}`,
+        isGps: false,
+      });
+    } else {
+      setCoords({
+        lat: activeGovernorate.lat,
+        lng: activeGovernorate.lng,
+        label: `محافظة ${activeGovernorate.name} - منطقة ${clean}`,
+        isGps: false,
+      });
+    }
   };
 
   const loadPlaces = useCallback(
     async (category: RadarCategory, lat: number, lng: number, bypassCache = false) => {
       const cacheKey = `${category}:${lat.toFixed(3)}:${lng.toFixed(3)}`;
-      if (!bypassCache && cacheRef.current.has(cacheKey)) {
-        const cached = cacheRef.current.get(cacheKey);
-        if (cached) {
-          setPlaces(cached.places);
-          setActiveRadiusKm(cached.radiusKm);
-          setSelectedPlaceId(cached.places[0]?.id || null);
-          setPlacesError(null);
+      if (!bypassCache) {
+        const memCached = cacheRef.current.get(cacheKey);
+        if (memCached && Date.now() - memCached.cachedAt <= RADAR_CACHE_TTL_MS) {
+          setPlaces(memCached.places);
+          setActiveRadiusKm(memCached.radiusKm);
+          setSelectedPlaceId(memCached.places[0]?.id || null);
+          setServerBusyFallback(false);
+          return;
+        }
+        const diskCached = readPersistentRadarCache(cacheKey);
+        if (diskCached) {
+          cacheRef.current.set(cacheKey, diskCached);
+          setPlaces(diskCached.places);
+          setActiveRadiusKm(diskCached.radiusKm);
+          setSelectedPlaceId(diskCached.places[0]?.id || null);
+          setServerBusyFallback(false);
           return;
         }
       }
 
       setLoadingPlaces(true);
-      setPlacesError(null);
+      setServerBusyFallback(false);
       try {
-        let elements = await queryOverpass(category, lat, lng, 5000);
+        const elements = await queryOverpass(category, lat, lng, 2500);
         let parsed = parsePlaces(elements, category, lat, lng);
-        let radiusKm = 5;
+        let radiusKm = 2.5;
 
         if (parsed.length < 3) {
-          const expandedElements = await queryOverpass(category, lat, lng, 10000);
+          const expandedElements = await queryOverpass(category, lat, lng, 5000);
           const expandedParsed = parsePlaces(expandedElements, category, lat, lng);
           if (expandedParsed.length > parsed.length) {
             parsed = expandedParsed;
-            radiusKm = 10;
+            radiusKm = 5;
           }
         }
 
-        cacheRef.current.set(cacheKey, { places: parsed, radiusKm });
+        const entry: CachedRadarEntry = { places: parsed, radiusKm, cachedAt: Date.now() };
+        cacheRef.current.set(cacheKey, entry);
+        writePersistentRadarCache(cacheKey, entry);
         setPlaces(parsed);
         setActiveRadiusKm(radiusKm);
         setSelectedPlaceId(parsed[0]?.id || null);
-      } catch (err) {
-        setPlacesError(err instanceof Error && err.message ? err.message : OVERPASS_BUSY_MESSAGE);
+      } catch {
+        setPlaces([]);
+        setServerBusyFallback(true);
       } finally {
         setLoadingPlaces(false);
       }
@@ -578,8 +697,13 @@ export const MedicalRadarView: React.FC = () => {
   );
 
   useEffect(() => {
+    if (!hasResolvedLocation) {
+      setPlaces([]);
+      setServerBusyFallback(false);
+      return;
+    }
     void loadPlaces(activeCategory, coords.lat, coords.lng, false);
-  }, [activeCategory, coords.lat, coords.lng, loadPlaces]);
+  }, [hasResolvedLocation, activeCategory, coords.lat, coords.lng, loadPlaces]);
 
   // Initialize 3D MapLibre GL JS Map with pitch: 50 and 3D buildings extrusion
   useEffect(() => {
@@ -673,6 +797,10 @@ export const MedicalRadarView: React.FC = () => {
     markersRef.current = [];
     markerByIdRef.current.clear();
 
+    if (!hasResolvedLocation) {
+      return;
+    }
+
     // User Location Pin
     const userEl = document.createElement('div');
     userEl.style.width = '22px';
@@ -763,7 +891,7 @@ export const MedicalRadarView: React.FC = () => {
     } else if (places.length === 0) {
       map.flyTo({ center: [coords.lng, coords.lat], zoom: 14.8, pitch: 50, bearing: -16, duration: 650 });
     }
-  }, [places, coords, activeCategory, selectedPlaceId]);
+  }, [hasResolvedLocation, places, coords, activeCategory, selectedPlaceId]);
 
   const handleSelectPlace = (place: MedicalPlace) => {
     setSelectedPlaceId(place.id);
@@ -788,47 +916,62 @@ export const MedicalRadarView: React.FC = () => {
     [activeCategory]
   );
 
-  const activeGovernorate = useMemo(
-    () => EGYPT_GOVERNORATES.find((g) => g.id === selectedGovernorateId) || EGYPT_GOVERNORATES[0],
-    [selectedGovernorateId]
-  );
+  const activeLocationDisplay = useMemo(() => {
+    if (committedArea) {
+      return `محافظة ${activeGovernorate.name} - منطقة ${committedArea}`;
+    }
+    if (coords.isGps) {
+      return gpsDetectedDistrict
+        ? `محافظة ${activeGovernorate.name} - منطقة ${gpsDetectedDistrict}`
+        : `محافظة ${activeGovernorate.name}`;
+    }
+    return `محافظة ${activeGovernorate.name}`;
+  }, [committedArea, activeGovernorate.name, coords.isGps, gpsDetectedDistrict]);
 
-  const comprehensiveGoogleMapsUrl = `https://www.google.com/maps/search/${encodeURIComponent(
-    activeTabInfo.mapsSearchQuery
-  )}/@${coords.lat},${coords.lng},15z`;
+  const mapsQueryLocation = useMemo(() => {
+    if (committedArea) {
+      return `${committedArea}، محافظة ${activeGovernorate.name}، مصر`;
+    }
+    if (coords.isGps && gpsDetectedDistrict) {
+      return `${gpsDetectedDistrict}، محافظة ${activeGovernorate.name}، مصر`;
+    }
+    return `محافظة ${activeGovernorate.name}، مصر`;
+  }, [committedArea, activeGovernorate.name, coords.isGps, gpsDetectedDistrict]);
+
+  const pharmaciesMapsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+    `صيدليات 24 ساعة في ${mapsQueryLocation}`
+  )}`;
+  const hospitalsMapsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+    `مستشفيات الطوارئ في ${mapsQueryLocation}`
+  )}`;
+  const labsMapsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+    `معامل التحاليل في ${mapsQueryLocation}`
+  )}`;
+
+  const quickServiceBtnClass =
+    'group inline-flex min-h-[48px] w-full items-center justify-between gap-2 rounded-2xl border border-emerald-200 bg-white px-4 py-3 text-xs font-extrabold text-slate-800 shadow-xs transition-all duration-150 hover:border-emerald-600 hover:bg-emerald-600 hover:text-white active:scale-[0.98] active:bg-emerald-700 active:text-white sm:text-sm dark:border-emerald-800/80 dark:bg-slate-900 dark:text-slate-100 dark:hover:border-emerald-600 dark:hover:bg-emerald-600 dark:hover:text-white';
 
   return (
     <div className="space-y-5">
-      {/* Prominent Green Auto-Detected GPS Address Badge */}
-      {coords.isGps && gpsDetectedAddress && (
-        <div
-          role="status"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-300 bg-gradient-to-l from-emerald-600 via-emerald-700 to-teal-700 px-4 py-3 text-white shadow-[0_12px_28px_-10px_rgba(5,150,105,0.55)] sm:px-5"
-        >
-          <div className="flex items-center gap-2.5 text-xs font-extrabold sm:text-sm">
-            <CheckCircle2 className="h-5 w-5 shrink-0 text-emerald-200" />
-            <span>تم تحديد موقعك بدقة: {gpsDetectedAddress}</span>
-          </div>
-          <span className="rounded-xl bg-white/15 px-3 py-1 text-[11px] font-bold text-emerald-50 backdrop-blur-xs">
-            محافظة {activeGovernorate.name}
-          </span>
-        </div>
-      )}
-
-      {/* Header Banner + Governorate Rounded Selector */}
+      {/* Header Banner + Active Location Badge + GPS & Area Controls */}
       <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#022c22] via-[#065f46] to-[#0f766e] p-5 text-white shadow-[0_22px_52px_-16px_rgba(2,44,34,0.6)] sm:p-7">
         <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
           <div>
-            <div className="inline-flex items-center gap-2 rounded-xl bg-white/15 px-3 py-1 text-xs font-bold text-emerald-100 backdrop-blur-xs">
-              <MapPin className="h-3.5 w-3.5" />
-              <span>الرادار الطبي الموحد 3D · نطاق {activeRadiusKm} كيلومترات</span>
+            <div className="inline-flex flex-wrap items-center gap-2 rounded-xl bg-white/15 px-3.5 py-1.5 text-xs font-extrabold text-emerald-50 backdrop-blur-xs">
+              <Navigation className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
+              {hasResolvedLocation ? (
+                <>
+                  <span>الموقع النشط: {activeLocationDisplay}</span>
+                  <span className="text-emerald-300">·</span>
+                  <span className="text-emerald-200">عرض الخدمات في نطاق 5 كم</span>
+                </>
+              ) : (
+                <span>اختر المحافظة والمنطقة أو اسمح بتحديد موقعك</span>
+              )}
             </div>
-            <h1 className="font-display mt-2.5 text-xl font-extrabold sm:text-2xl">
-              أقرب خدمة طبية حولك بخرائط 3D مجسمة
+            <h1 className="font-display mt-3 text-xl font-extrabold sm:text-2xl">
+              الرادار الطبي 3D · أقرب الخدمات الطبية حولك
             </h1>
-            <p className="mt-1 max-w-2xl text-xs leading-relaxed text-emerald-50/90 sm:text-sm">
-              يعرض حتى 20 نتيجة من أقرب الصيدليات ومعامل التحاليل والمستشفيات في نطاق {activeRadiusKm} كم مرتبة من الأقرب للأبعد مع المسار والمباني المجسمة ثلاثية الأبعاد.
-            </p>
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
@@ -836,49 +979,40 @@ export const MedicalRadarView: React.FC = () => {
               type="button"
               onClick={requestGpsLocation}
               disabled={gpsLoading}
-              className="btn-3d-glass inline-flex min-h-[46px] items-center gap-2 rounded-2xl px-4 py-2.5 text-xs font-extrabold text-teal-900 disabled:opacity-70"
+              className="btn-3d-glass inline-flex min-h-[44px] items-center gap-2 rounded-2xl px-4 py-2 text-xs font-extrabold text-teal-900 disabled:opacity-80"
             >
               {gpsLoading ? (
-                <Loader2 className="h-4 w-4 animate-spin text-teal-700" />
+                <Loader2 className="h-4 w-4 animate-spin text-emerald-700" />
               ) : (
-                <Crosshair className="h-4 w-4 text-teal-700" />
+                <Crosshair className="h-4 w-4 text-emerald-700" />
               )}
-              <span>{gpsLoading ? 'جاري التحديد...' : 'تحديد موقعي بالـ GPS'}</span>
+              <span>{gpsLoading ? 'جاري تحديد الموقع...' : 'تحديد موقعي'}</span>
             </button>
-            <button
-              type="button"
-              onClick={() => void loadPlaces(activeCategory, coords.lat, coords.lng, true)}
-              disabled={loadingPlaces}
-              aria-label="تحديث النتائج"
-              className="btn-3d-emerald inline-flex min-h-[46px] items-center gap-1.5 rounded-2xl px-4 py-2.5 text-xs font-extrabold disabled:opacity-60"
-            >
-              <RefreshCw className={`h-4 w-4 ${loadingPlaces ? 'animate-spin' : ''}`} />
-              <span>تحديث</span>
-            </button>
+            {hasResolvedLocation && (
+              <button
+                type="button"
+                onClick={() => void loadPlaces(activeCategory, coords.lat, coords.lng, true)}
+                disabled={loadingPlaces}
+                aria-label="تحديث النتائج"
+                className="btn-3d-emerald inline-flex min-h-[44px] items-center gap-1.5 rounded-2xl px-4 py-2 text-xs font-extrabold disabled:opacity-60"
+              >
+                <RefreshCw className={`h-4 w-4 ${loadingPlaces ? 'animate-spin' : ''}`} />
+                <span>تحديث</span>
+              </button>
+            )}
           </div>
         </div>
 
-        {/* Active 5km Location Status + Clean Rounded Governorate Selector */}
-        <div className="mt-4 flex flex-col gap-3 rounded-2xl border border-white/15 bg-white/10 p-3.5 backdrop-blur-xs md:flex-row md:items-center md:justify-between">
-          <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-emerald-100">
-            <Navigation className="h-4 w-4 shrink-0 text-emerald-300" />
-            <span>
-              الموقع النشط:{' '}
-              <strong className="font-extrabold text-white">{coords.label}</strong>
-              <span className="mx-1.5 text-emerald-300">·</span>
-              <span className="font-bold text-emerald-200">في نطاق {activeRadiusKm} كم</span>
-            </span>
-            <span className="text-[11px] text-emerald-100/85">— {gpsStatusMsg}</span>
-          </div>
-
-          <div className="flex shrink-0 items-center gap-2.5">
+        {/* Governorate Selector + Always-Visible Area / Street Search */}
+        <div className="mt-4 grid grid-cols-1 gap-3 rounded-2xl border border-white/15 bg-white/10 p-3.5 backdrop-blur-xs md:grid-cols-12">
+          <div className="flex flex-col gap-1.5 sm:flex-row sm:items-center md:col-span-5">
             <label
               htmlFor="egypt-governorate-select"
               className="text-xs font-bold text-emerald-100 whitespace-nowrap"
             >
               اختر المحافظة:
             </label>
-            <div className="relative min-w-[190px] sm:min-w-[220px]">
+            <div className="relative flex-1">
               <select
                 id="egypt-governorate-select"
                 value={selectedGovernorateId}
@@ -894,65 +1028,35 @@ export const MedicalRadarView: React.FC = () => {
               <ChevronDown className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-teal-800 dark:text-teal-300" />
             </div>
           </div>
+
+          <form
+            onSubmit={handleAreaSearchSubmit}
+            className="flex items-center gap-2 md:col-span-7"
+          >
+            <div className="relative flex-1">
+              <MapPin className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-teal-700" />
+              <input
+                type="text"
+                value={areaQuery}
+                onChange={(e) => setAreaQuery(e.target.value)}
+                placeholder="المنطقة أو الشارع..."
+                aria-label="المنطقة أو الشارع"
+                className="h-11 w-full rounded-full border border-white/35 bg-white/95 pr-10 pl-4 text-xs font-bold text-slate-900 placeholder:text-slate-400 focus:border-amber-300 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+              />
+            </div>
+            <button
+              type="submit"
+              disabled={searchingArea}
+              className="inline-flex h-11 shrink-0 items-center gap-1.5 rounded-full bg-amber-400 px-5 text-xs font-extrabold text-slate-950 shadow-sm transition-transform hover:bg-amber-300 active:scale-95 disabled:opacity-55"
+            >
+              {searchingArea ? <Loader2 className="h-4 w-4 animate-spin" /> : <Search className="h-4 w-4" />}
+              <span>بحث</span>
+            </button>
+          </form>
         </div>
       </section>
 
-      {/* Quick Medical Services Card for Selected Governorate */}
-      <section
-        aria-label={`الخدمات الطبية السريعة لمحافظة ${activeGovernorate.name}`}
-        className="rounded-3xl border border-teal-200/85 bg-white p-4 shadow-[0_12px_30px_-14px_rgba(15,118,110,0.16)] sm:p-5 dark:border-slate-800 dark:bg-slate-900"
-      >
-        <div className="flex flex-col gap-3.5">
-          <div>
-            <h2 className="font-display text-sm font-extrabold text-slate-900 sm:text-base dark:text-white">
-              الخدمات الطبية السريعة لمحافظة {activeGovernorate.name}
-            </h2>
-            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-              وصول فوري إلى أبرز الصيدليات المناوبة ومستشفيات الطوارئ ومعامل التحاليل بالمحافظة
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 gap-2.5 md:grid-cols-3">
-            <a
-              href={`https://www.google.com/maps/search/${encodeURIComponent(
-                `صيدليات 24 ساعة في محافظة ${activeGovernorate.name}`
-              )}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="btn-3d-emerald inline-flex min-h-[46px] items-center justify-center gap-1.5 rounded-2xl px-3.5 py-2.5 text-center text-xs font-extrabold leading-snug"
-            >
-              <span>💊 صيدليات 24 ساعة في {activeGovernorate.name}</span>
-              <ExternalLink className="h-3.5 w-3.5 shrink-0 opacity-85" />
-            </a>
-
-            <a
-              href={`https://www.google.com/maps/search/${encodeURIComponent(
-                `مستشفيات الطوارئ في محافظة ${activeGovernorate.name}`
-              )}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="btn-3d-royal inline-flex min-h-[46px] items-center justify-center gap-1.5 rounded-2xl px-3.5 py-2.5 text-center text-xs font-extrabold leading-snug"
-            >
-              <span>🏥 مستشفيات الطوارئ في {activeGovernorate.name}</span>
-              <ExternalLink className="h-3.5 w-3.5 shrink-0 opacity-85" />
-            </a>
-
-            <a
-              href={`https://www.google.com/maps/search/${encodeURIComponent(
-                `معامل التحاليل في محافظة ${activeGovernorate.name}`
-              )}`}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="btn-3d-glass inline-flex min-h-[46px] items-center justify-center gap-1.5 rounded-2xl border-sky-200 px-3.5 py-2.5 text-center text-xs font-extrabold leading-snug text-sky-900 dark:border-sky-800 dark:text-sky-200"
-            >
-              <span>🔬 معامل التحاليل في {activeGovernorate.name}</span>
-              <ExternalLink className="h-3.5 w-3.5 shrink-0 opacity-85" />
-            </a>
-          </div>
-        </div>
-      </section>
-
-      {/* 3 Category Tactile Tabs */}
+      {/* 3 Category Tactile Tabs — Dark Emerald reserved strictly for active tab */}
       <div
         role="tablist"
         aria-label="فئات الخدمات الطبية القريبة"
@@ -969,8 +1073,8 @@ export const MedicalRadarView: React.FC = () => {
               onClick={() => setActiveCategory(tab.id)}
               className={`flex min-h-[48px] items-center justify-center gap-1 rounded-xl px-1.5 py-2 text-center text-[11px] font-extrabold leading-tight transition-all duration-150 active:scale-95 sm:px-3 sm:text-sm ${
                 active
-                  ? 'btn-3d-royal'
-                  : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'
+                  ? 'bg-emerald-700 text-white shadow-[0_6px_16px_-4px_rgba(4,120,87,0.55)] ring-1 ring-emerald-600'
+                  : 'bg-white text-slate-700 hover:bg-emerald-50 hover:text-emerald-900 dark:bg-slate-900 dark:text-slate-300 dark:hover:bg-slate-800'
               }`}
             >
               <span>{tab.label}</span>
@@ -979,7 +1083,7 @@ export const MedicalRadarView: React.FC = () => {
         })}
       </div>
 
-      {/* Interactive 3D Map + Up to 20 Places Cards */}
+      {/* Interactive 3D Map + Closest 20 Places Cards */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-12">
         {/* 3D MapLibre GL Viewport */}
         <div className="lg:col-span-6">
@@ -989,81 +1093,66 @@ export const MedicalRadarView: React.FC = () => {
                 الخريطة التفاعلية 3D ({activeTabInfo.shortLabel})
               </span>
               <span className="font-mono-num text-xs font-bold text-teal-700 dark:text-teal-400">
-                {places.length} موقع قريب · 5 كم
+                {hasResolvedLocation ? `${places.length} موقع · ${activeRadiusKm} كم` : 'بانتظار تحديد الموقع'}
               </span>
             </div>
             <div ref={mapContainerRef} className="h-[340px] w-full sm:h-[460px]" />
           </div>
         </div>
 
-        {/* Closest 20 Places Cards + Dynamic Comprehensive Google Maps Card */}
+        {/* Closest Places List or Guidance Card */}
         <div className="space-y-3 lg:col-span-6">
-          {/* Dynamic Category Comprehensive Google Maps Overview Card */}
-          <div className="rounded-3xl border border-emerald-200/90 bg-gradient-to-l from-emerald-50/90 via-teal-50/60 to-white p-4 shadow-[0_12px_28px_-14px_rgba(6,95,70,0.22)] sm:p-5 dark:border-emerald-800/70 dark:from-emerald-950/45 dark:via-teal-950/30 dark:to-slate-900">
-            <div className="flex flex-col gap-3">
-              <div className="min-w-0">
-                <h2 className="font-display text-sm font-extrabold text-slate-900 sm:text-base dark:text-white">
-                  {activeTabInfo.comprehensiveTitle}
-                </h2>
-                <p className="mt-1 text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                  تصفح الدليل الكامل وساعات العمل والاتجاهات حول {coords.label}
-                </p>
+          {!hasResolvedLocation ? (
+            <div className="flex min-h-[280px] flex-col items-center justify-center gap-4 rounded-3xl border border-emerald-200/80 bg-white p-7 text-center shadow-xs dark:border-slate-800 dark:bg-slate-900">
+              <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                {gpsLoading ? <Loader2 className="h-7 w-7 animate-spin" /> : <MapPin className="h-7 w-7" />}
               </div>
-              <a
-                href={comprehensiveGoogleMapsUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="btn-3d-emerald inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl px-4 py-2.5 text-center text-xs font-extrabold leading-snug"
+              <p className="max-w-md font-display text-sm font-extrabold leading-relaxed text-slate-800 sm:text-base dark:text-slate-100">
+                يرجى السماح بتحديد موقعك الجغرافي أو اختيار المحافظة وكتابة المنطقة لعرض أقرب الصيدليات والمعامل
+              </p>
+              <button
+                type="button"
+                onClick={requestGpsLocation}
+                disabled={gpsLoading}
+                className="inline-flex min-h-[44px] items-center gap-2 rounded-2xl border border-emerald-200 bg-white px-5 py-2.5 text-xs font-extrabold text-slate-800 transition-colors hover:border-emerald-600 hover:bg-emerald-600 hover:text-white disabled:opacity-60 dark:border-emerald-800 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-emerald-600 dark:hover:text-white"
               >
-                <ExternalLink className="h-4 w-4 shrink-0" />
-                <span>{activeTabInfo.comprehensiveButton}</span>
-              </a>
+                {gpsLoading ? <Loader2 className="h-4 w-4 animate-spin" /> : <Crosshair className="h-4 w-4" />}
+                <span>{gpsLoading ? 'جاري تحديد الموقع...' : 'تحديد موقعي الآن'}</span>
+              </button>
             </div>
-          </div>
-
-          {loadingPlaces ? (
+          ) : loadingPlaces ? (
             <div className="flex min-h-[260px] flex-col items-center justify-center gap-3 rounded-3xl border border-slate-200 bg-white p-8 text-center dark:border-slate-800 dark:bg-slate-900">
               <Loader2 className="h-8 w-8 animate-spin text-teal-700 dark:text-teal-400" />
               <p className="text-sm font-bold text-slate-800 dark:text-slate-100">
                 جاري تحديد أقرب الخدمات الطبية حول موقعك...
               </p>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                يتم ترتيب النتائج تلقائياً من الأقرب للأبعد في نطاق 5 كم
+                يتم ترتيب النتائج تلقائياً من الأقرب للأبعد
               </p>
             </div>
-          ) : placesError ? (
-            <div className="rounded-3xl border border-rose-200 bg-rose-50 p-6 text-center dark:border-rose-900/60 dark:bg-rose-950/40">
-              <AlertCircle className="mx-auto h-8 w-8 text-rose-600 dark:text-rose-400" />
-              <p className="mt-2.5 text-sm font-extrabold text-rose-900 dark:text-rose-200">{placesError}</p>
-              <div className="mt-4 flex flex-wrap items-center justify-center gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => void loadPlaces(activeCategory, coords.lat, coords.lng, true)}
-                  className="inline-flex min-h-[44px] items-center gap-2 rounded-xl bg-rose-600 px-5 py-2 text-xs font-extrabold text-white shadow-md transition-all hover:bg-rose-700 active:scale-95"
-                >
-                  <RefreshCw className="h-4 w-4" />
-                  <span>إعادة المحاولة</span>
-                </button>
-                <a
-                  href={comprehensiveGoogleMapsUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="btn-3d-emerald inline-flex min-h-[44px] items-center gap-2 rounded-xl px-5 py-2 text-xs font-extrabold"
-                >
-                  <ExternalLink className="h-4 w-4" />
-                  <span>{activeTabInfo.comprehensiveButton}</span>
-                </a>
+          ) : serverBusyFallback || places.length === 0 ? (
+            <div className="flex min-h-[240px] flex-col items-center justify-center gap-4 rounded-3xl border border-emerald-200/80 bg-white p-6 text-center shadow-xs dark:border-slate-800 dark:bg-slate-900">
+              <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+                <MapPin className="h-6 w-6" />
               </div>
-            </div>
-          ) : places.length === 0 ? (
-            <div className="rounded-3xl border border-slate-200 bg-white p-8 text-center dark:border-slate-800 dark:bg-slate-900">
-              <MapPin className="mx-auto h-9 w-9 text-slate-300 dark:text-slate-600" />
-              <p className="mt-3 text-sm font-bold text-slate-800 dark:text-white">
-                لم يتم العثور على أماكن مسجلة في هذا النطاق.
-              </p>
-              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                جرّب اختيار محافظة أخرى من القائمة أو استخدام زر العرض الشامل على خرائط جوجل بالأعلى.
-              </p>
+              <div className="max-w-sm space-y-1">
+                <h3 className="font-display text-sm font-extrabold text-slate-900 dark:text-white">
+                  {serverBusyFallback
+                    ? 'خادم الخرائط مزدحم حالياً'
+                    : 'لا توجد نتائج مسجلة في هذا النطاق الضيق'}
+                </h3>
+                <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
+                  اضغط إعادة المحاولة لتحديث القائمة، أو استخدم أزرار البحث المباشر في خرائط جوجل أسفل الخريطة.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => void loadPlaces(activeCategory, coords.lat, coords.lng, true)}
+                className="inline-flex min-h-[42px] items-center gap-2 rounded-2xl border border-emerald-200 bg-white px-4 py-2 text-xs font-extrabold text-slate-800 transition-colors hover:border-emerald-600 hover:bg-emerald-600 hover:text-white dark:border-emerald-800 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-emerald-600 dark:hover:text-white"
+              >
+                <RefreshCw className="h-3.5 w-3.5" />
+                <span>إعادة المحاولة</span>
+              </button>
             </div>
           ) : (
             places.map((place, index) => {
@@ -1169,6 +1258,60 @@ export const MedicalRadarView: React.FC = () => {
           )}
         </div>
       </div>
+
+      {/* Unified Direct Google Maps Search Section Below the Map */}
+      <section
+        aria-label={`بحث مباشر في خرائط جوجل حول: ${activeLocationDisplay}`}
+        className="rounded-3xl border border-emerald-200/80 bg-white p-5 shadow-[0_12px_30px_-14px_rgba(6,95,70,0.14)] sm:p-6 dark:border-slate-800 dark:bg-slate-900"
+      >
+        <div className="flex flex-col gap-4">
+          <div className="flex items-center gap-2.5">
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
+              <MapPin className="h-4 w-4" />
+            </span>
+            <div>
+              <h2 className="font-display text-sm font-extrabold text-slate-900 sm:text-base dark:text-white">
+                بحث مباشر في خرائط جوجل حول: {activeLocationDisplay}
+              </h2>
+              <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+                اختر نوع الخدمة لفتح أقرب المواقع المفتوحة وساعات العمل والاتجاهات على خرائط جوجل
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+            <a
+              href={pharmaciesMapsUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={quickServiceBtnClass}
+            >
+              <span>💊 صيدليات 24 ساعة</span>
+              <ExternalLink className="h-4 w-4 shrink-0 text-emerald-600 transition-colors group-hover:text-white dark:text-emerald-400" />
+            </a>
+
+            <a
+              href={labsMapsUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={quickServiceBtnClass}
+            >
+              <span>🔬 معامل التحاليل</span>
+              <ExternalLink className="h-4 w-4 shrink-0 text-emerald-600 transition-colors group-hover:text-white dark:text-emerald-400" />
+            </a>
+
+            <a
+              href={hospitalsMapsUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={quickServiceBtnClass}
+            >
+              <span>🏥 مستشفيات الطوارئ</span>
+              <ExternalLink className="h-4 w-4 shrink-0 text-emerald-600 transition-colors group-hover:text-white dark:text-emerald-400" />
+            </a>
+          </div>
+        </div>
+      </section>
     </div>
   );
 };

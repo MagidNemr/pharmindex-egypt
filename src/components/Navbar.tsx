@@ -1,12 +1,14 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   AlertTriangle,
   Baby,
   Camera,
+  Check,
   FlaskConical,
   HelpCircle,
   Home,
   MapPin,
+  Share2,
 } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton.tsx';
 
@@ -43,6 +45,34 @@ export const Navbar: React.FC<NavbarProps> = ({
   onOpenPediatric,
   onOpenUserGuide,
 }) => {
+  const [sharedCopied, setSharedCopied] = useState(false);
+
+  const handleShareApp = async () => {
+    const shareUrl = window.location.href;
+    const shareData = {
+      title: 'فهرس الدواء المصري',
+      text: 'دليلك الطبي الذكي للأدوية والبدائل والنشرات الطبية',
+      url: shareUrl,
+    };
+
+    try {
+      if (navigator.share) {
+        await navigator.share(shareData);
+        return;
+      }
+    } catch {
+      // User cancelled or Web Share unavailable, fallback to clipboard
+    }
+
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setSharedCopied(true);
+      window.setTimeout(() => setSharedCopied(false), 2000);
+    } catch {
+      // Ignore clipboard failures
+    }
+  };
+
   const navItems: { id: AppRoute; label: string }[] = [
     { id: 'catalog', label: 'فهرس الأدوية' },
     { id: 'scanner', label: 'المسح الذكي' },
@@ -176,6 +206,20 @@ export const Navbar: React.FC<NavbarProps> = ({
           >
             <MapPin className="h-3.5 w-3.5 shrink-0" />
             <span className="hidden sm:inline">أقرب خدمة طبية</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleShareApp}
+            className="inline-flex h-[38px] w-[38px] shrink-0 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 transition-colors hover:border-teal-400 hover:bg-teal-50 hover:text-teal-800 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:border-teal-500 dark:hover:text-teal-300"
+            title={sharedCopied ? 'تم نسخ رابط التطبيق' : 'مشاركة التطبيق'}
+            aria-label={sharedCopied ? 'تم نسخ رابط التطبيق' : 'مشاركة التطبيق'}
+          >
+            {sharedCopied ? (
+              <Check className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+            ) : (
+              <Share2 className="h-4 w-4" />
+            )}
           </button>
 
           <PWAInstallButton downloadUrl={blogDownloadUrl} />
