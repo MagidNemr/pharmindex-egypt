@@ -648,7 +648,6 @@ export default function App() {
             monetization={monetization}
             onBeforeOpenLeaflet={consumeTrialOperation}
             onAfterCloseLeaflet={handleAfterCloseThirdModal}
-            onBeforeCheckInteraction={consumeTrialOperation}
           />
         )}
 
