@@ -437,6 +437,111 @@ async function reverseGeocodeArabic(
   };
 }
 
+function needsDetailedAddress(address: string): boolean {
+  const clean = address.trim();
+  if (!clean) return true;
+  return clean.split(/[،,]/).filter((p) => p.trim().length > 0).length < 2;
+}
+
+async function reverseGeocodeDetailedAddress(
+  lat: number,
+  lng: number,
+  signal?: AbortSignal
+): Promise<string> {
+  const nearestGov = findNearestGovernorate(lat, lng);
+
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 4500);
+    if (signal) {
+      if (signal.aborted) {
+        clearTimeout(timer);
+        return '';
+      }
+      signal.addEventListener('abort', () => controller.abort(), { once: true });
+    }
+
+    const res = await fetch(
+      `https://nominatim.openstreetmap.org/reverse?format=jsonv2&lat=${encodeURIComponent(
+        lat
+      )}&lon=${encodeURIComponent(lng)}&accept-language=ar&addressdetails=1`,
+      {
+        headers: { Accept: 'application/json' },
+        signal: controller.signal,
+      }
+    );
+    clearTimeout(timer);
+
+    if (res.ok) {
+      const rawText = (await res.text()).trim();
+      if (rawText.startsWith('{')) {
+        const data = JSON.parse(rawText) as {
+          address?: Record<string, string>;
+          display_name?: string;
+        };
+        const addr = data.address || {};
+        const street = (addr.road || addr.pedestrian || addr.footway || addr.residential || '').trim();
+        const area = (
+          addr.neighbourhood ||
+          addr.suburb ||
+          addr.city_district ||
+          addr.town ||
+          addr.village ||
+          ''
+        ).trim();
+        const govRaw = (addr.state || addr.governorate || addr.city || addr.county || '').trim();
+        const matchedGov =
+          matchGovernorateFromText(govRaw) ||
+          matchGovernorateFromText(data.display_name || '') ||
+          nearestGov;
+        const cleanGov = govRaw ? govRaw.replace(/^محافظة\s*/g, '').trim() : matchedGov.name;
+
+        const parts = [street, area, cleanGov].filter(Boolean);
+        const uniqueParts = parts.filter((part, idx) => parts.indexOf(part) === idx);
+        if (uniqueParts.length > 0) {
+          return uniqueParts.join('، ');
+        }
+      }
+    }
+  } catch {
+    // Fall back quietly to secondary geocoder below
+  }
+
+  try {
+    if (signal?.aborted) return '';
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 3500);
+    if (signal) {
+      signal.addEventListener('abort', () => controller.abort(), { once: true });
+    }
+    const res = await fetch(
+      `https://api.bigdatacloud.net/data/reverse-geocode-client?latitude=${encodeURIComponent(
+        lat
+      )}&longitude=${encodeURIComponent(lng)}&localityLanguage=ar`,
+      { signal: controller.signal }
+    );
+    clearTimeout(timer);
+    if (res.ok) {
+      const data = (await res.json()) as {
+        locality?: string;
+        city?: string;
+        principalSubdivision?: string;
+      };
+      const district = (data.locality || data.city || '').trim();
+      const subdiv = (data.principalSubdivision || '').replace(/^محافظة\s*/g, '').trim();
+      const parts = [district, subdiv || nearestGov.name].filter(Boolean);
+      const uniqueParts = parts.filter((part, idx) => parts.indexOf(part) === idx);
+      if (uniqueParts.length > 0) {
+        return uniqueParts.join('، ');
+      }
+    }
+  } catch {
+    // Ignore fallback failure
+  }
+
+  return '';
+}
+
 async function geocodeAreaInGovernorate(
   areaText: string,
   govName: string
@@ -525,10 +630,14 @@ export const MedicalRadarView: React.FC = () => {
   const [places, setPlaces] = useState<MedicalPlace[]>([]);
   const [activeRadiusKm, setActiveRadiusKm] = useState<number>(5);
   const [loadingPlaces, setLoadingPlaces] = useState(false);
+  const [enrichingAddresses, setEnrichingAddresses] = useState(false);
   const [serverBusyFallback, setServerBusyFallback] = useState(false);
   const [selectedPlaceId, setSelectedPlaceId] = useState<string | null>(null);
 
   const cacheRef = useRef<Map<string, CachedRadarEntry>>(new Map());
+  const addressCacheRef = useRef<Map<string, string>>(new Map());
+  const enrichRunIdRef = useRef(0);
+  const enrichAbortRef = useRef<AbortController | null>(null);
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapInstanceRef = useRef<maplibregl.Map | null>(null);
   const markersRef = useRef<maplibregl.Marker[]>([]);
@@ -641,6 +750,75 @@ export const MedicalRadarView: React.FC = () => {
     }
   };
 
+  const enrichTopPlacesAddresses = useCallback(
+    async (initialPlaces: MedicalPlace[], cacheKey: string, radiusKm: number) => {
+      enrichRunIdRef.current += 1;
+      const runId = enrichRunIdRef.current;
+      enrichAbortRef.current?.abort();
+      const abortController = new AbortController();
+      enrichAbortRef.current = abortController;
+
+      const topTen = initialPlaces.slice(0, 10);
+      const targets = topTen.filter((p) => needsDetailedAddress(p.address));
+      if (targets.length === 0) {
+        setEnrichingAddresses(false);
+        return;
+      }
+
+      setEnrichingAddresses(true);
+      let workingPlaces = initialPlaces;
+
+      for (const place of targets) {
+        if (runId !== enrichRunIdRef.current || abortController.signal.aborted) break;
+
+        const coordKey = `${place.lat.toFixed(4)}:${place.lng.toFixed(4)}`;
+        let resolvedAddr = addressCacheRef.current.get(coordKey);
+
+        if (!resolvedAddr) {
+          resolvedAddr = await reverseGeocodeDetailedAddress(
+            place.lat,
+            place.lng,
+            abortController.signal
+          );
+          if (resolvedAddr) {
+            addressCacheRef.current.set(coordKey, resolvedAddr);
+          }
+          // Polite pacing for Nominatim usage policy when hitting network
+          if (runId === enrichRunIdRef.current && !abortController.signal.aborted) {
+            await new Promise((r) => setTimeout(r, 250));
+          }
+        }
+
+        if (runId !== enrichRunIdRef.current || abortController.signal.aborted) break;
+
+        if (resolvedAddr && resolvedAddr.length >= place.address.length) {
+          workingPlaces = workingPlaces.map((item) =>
+            item.id === place.id ? { ...item, address: resolvedAddr } : item
+          );
+          setPlaces(workingPlaces);
+        }
+      }
+
+      if (runId === enrichRunIdRef.current && !abortController.signal.aborted) {
+        const updatedEntry: CachedRadarEntry = {
+          places: workingPlaces,
+          radiusKm,
+          cachedAt: Date.now(),
+        };
+        cacheRef.current.set(cacheKey, updatedEntry);
+        writePersistentRadarCache(cacheKey, updatedEntry);
+        setEnrichingAddresses(false);
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    return () => {
+      enrichAbortRef.current?.abort();
+    };
+  }, []);
+
   const loadPlaces = useCallback(
     async (category: RadarCategory, lat: number, lng: number, bypassCache = false) => {
       const cacheKey = `${category}:${lat.toFixed(3)}:${lng.toFixed(3)}`;
@@ -651,6 +829,7 @@ export const MedicalRadarView: React.FC = () => {
           setActiveRadiusKm(memCached.radiusKm);
           setSelectedPlaceId(memCached.places[0]?.id || null);
           setServerBusyFallback(false);
+          void enrichTopPlacesAddresses(memCached.places, cacheKey, memCached.radiusKm);
           return;
         }
         const diskCached = readPersistentRadarCache(cacheKey);
@@ -660,6 +839,7 @@ export const MedicalRadarView: React.FC = () => {
           setActiveRadiusKm(diskCached.radiusKm);
           setSelectedPlaceId(diskCached.places[0]?.id || null);
           setServerBusyFallback(false);
+          void enrichTopPlacesAddresses(diskCached.places, cacheKey, diskCached.radiusKm);
           return;
         }
       }
@@ -686,6 +866,7 @@ export const MedicalRadarView: React.FC = () => {
         setPlaces(parsed);
         setActiveRadiusKm(radiusKm);
         setSelectedPlaceId(parsed[0]?.id || null);
+        void enrichTopPlacesAddresses(parsed, cacheKey, radiusKm);
       } catch {
         setPlaces([]);
         setServerBusyFallback(true);
@@ -693,11 +874,13 @@ export const MedicalRadarView: React.FC = () => {
         setLoadingPlaces(false);
       }
     },
-    []
+    [enrichTopPlacesAddresses]
   );
 
   useEffect(() => {
     if (!hasResolvedLocation) {
+      enrichAbortRef.current?.abort();
+      setEnrichingAddresses(false);
       setPlaces([]);
       setServerBusyFallback(false);
       return;
@@ -1160,14 +1343,12 @@ export const MedicalRadarView: React.FC = () => {
               const telHref = place.phone ? sanitizeTelHref(place.phone) : null;
               const whatsappUrl = buildDirectWhatsAppUrl(place);
               const mapsDirUrl = `https://www.google.com/maps/dir/?api=1&destination=${place.lat},${place.lng}`;
-
-              const extraActionsCount = (telHref ? 1 : 0) + (whatsappUrl ? 1 : 0);
-              const actionsGridClass =
-                extraActionsCount === 2
-                  ? 'grid-cols-1 sm:grid-cols-3'
-                  : extraActionsCount === 1
-                  ? 'grid-cols-1 sm:grid-cols-2'
-                  : 'grid-cols-1';
+              const mapsDetailsQuery = `${place.name} ${place.lat.toFixed(6)},${place.lng.toFixed(6)}`;
+              const mapsDetailsUrl = `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(
+                mapsDetailsQuery
+              )}`;
+              const isEnrichingThis =
+                enrichingAddresses && index < 10 && needsDetailedAddress(place.address);
 
               return (
                 <article
@@ -1191,11 +1372,17 @@ export const MedicalRadarView: React.FC = () => {
                         <h2 className="font-display text-sm font-extrabold text-slate-900 sm:text-base dark:text-white">
                           {place.name}
                         </h2>
-                        {place.address && (
-                          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                            {place.address}
+                        {place.address ? (
+                          <p className="mt-1 flex items-start gap-1.5 text-xs font-semibold leading-relaxed text-slate-600 dark:text-slate-300">
+                            <MapPin className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                            <span>{place.address}</span>
                           </p>
-                        )}
+                        ) : isEnrichingThis ? (
+                          <p className="mt-1 inline-flex items-center gap-1.5 text-[11px] font-medium text-slate-400 dark:text-slate-500">
+                            <Loader2 className="h-3 w-3 animate-spin" />
+                            <span>جاري استكمال العنوان التفصيلي...</span>
+                          </p>
+                        ) : null}
                         {place.openingHours && (
                           <p className="mt-1 inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
                             <Clock className="h-3 w-3 shrink-0" />
@@ -1215,9 +1402,9 @@ export const MedicalRadarView: React.FC = () => {
                     </div>
                   </div>
 
-                  {/* Tactile Action Buttons — ONLY render Call or WhatsApp when real numbers exist */}
+                  {/* Tactile Action Buttons — Directions + Google Maps Place Details + Optional Call/WhatsApp */}
                   <div
-                    className={`mt-3.5 grid gap-2 ${actionsGridClass}`}
+                    className="mt-3.5 grid grid-cols-1 gap-2 sm:grid-cols-2"
                     onClick={(e) => e.stopPropagation()}
                   >
                     <a
@@ -1227,7 +1414,16 @@ export const MedicalRadarView: React.FC = () => {
                       className="btn-3d-royal inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl px-3 py-2 text-xs font-extrabold"
                     >
                       <Navigation className="h-3.5 w-3.5 shrink-0" />
-                      <span>ابدأ المسار</span>
+                      <span>الاتجاهات</span>
+                    </a>
+
+                    <a
+                      href={mapsDetailsUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-xl border border-emerald-200 bg-white px-3 py-2 text-center text-xs font-extrabold text-slate-800 transition-colors hover:border-emerald-600 hover:bg-emerald-600 hover:text-white dark:border-emerald-800/80 dark:bg-slate-800 dark:text-slate-100 dark:hover:bg-emerald-600 dark:hover:text-white"
+                    >
+                      <span>📍 تفاصيل المكان والعنوان (Google Maps)</span>
                     </a>
 
                     {telHref && (
