@@ -1,5 +1,5 @@
 export const DEFAULT_ACTIVATION_WHATSAPP = '01283450627';
-export const DEFAULT_BLOG_DOWNLOAD_URL = 'https://magid-nemr.blogspot.com/';
+export const DEFAULT_BLOG_DOWNLOAD_URL = 'https://magid-nemr.blogspot.com/2026/12/blog-post_08.html';
 export const MAX_FREE_TRIALS = 3;
 
 export const DEVICE_ID_STORAGE_KEY = 'egypt_drug_index_device_id';
@@ -268,7 +268,10 @@ export function sanitizeBlogDownloadUrl(rawUrl: string): string {
 export function getStoredBlogDownloadUrl(): string {
   try {
     const raw = (localStorage.getItem(BLOG_DOWNLOAD_URL_STORAGE_KEY) || '').trim();
-    return raw ? sanitizeBlogDownloadUrl(raw) : DEFAULT_BLOG_DOWNLOAD_URL;
+    if (!raw || raw === 'https://magid-nemr.blogspot.com/' || raw === 'https://magid-nemr.blogspot.com') {
+      return DEFAULT_BLOG_DOWNLOAD_URL;
+    }
+    return sanitizeBlogDownloadUrl(raw);
   } catch {
     return DEFAULT_BLOG_DOWNLOAD_URL;
   }
