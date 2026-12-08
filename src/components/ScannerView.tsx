@@ -7,10 +7,13 @@ import {
   BookOpen,
   BookOpenCheck,
   Camera,
+  Crop,
   ExternalLink,
   FileDown,
   FileText,
   FlaskConical,
+  Flashlight,
+  FlashlightOff,
   ImageUp,
   Info,
   Loader2,
@@ -21,10 +24,12 @@ import {
   Search,
   ShieldAlert,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Stethoscope,
   StopCircle,
   X,
+  ZoomIn,
 } from 'lucide-react';
 import type {
   Drug,
@@ -34,6 +39,13 @@ import type {
   ScanResponse,
 } from '../types.ts';
 import { isClientGeminiConfigured } from '../utils/clientGemini.ts';
+import {
+  captureZoomedVideoFrame,
+  cropAndEnhancePrescriptionImage,
+  DEFAULT_RX_FOCUS_CROP,
+  FULL_RX_CROP,
+  type NormalizedCropRect,
+} from '../utils/imageEnhancer.ts';
 import { strictActiveIngredientsMatch, strictDrugStrengthCompatible } from '../utils/ingredientMatcher.ts';
 import { prewarmLeafletFromOcr } from '../utils/leafletCache.ts';
 import { downloadDrugLeafletPdf } from '../utils/leafletPdf.ts';
@@ -118,6 +130,13 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
 
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
+  const activeTrackRef = useRef<MediaStreamTrack | null>(null);
+  const [cameraZoom, setCameraZoom] = useState(1);
+  const [hwZoomSupported, setHwZoomSupported] = useState(false);
+  const [torchSupported, setTorchSupported] = useState(false);
+  const [torchOn, setTorchOn] = useState(false);
+  const [torchNotice, setTorchNotice] = useState<string | null>(null);
+
   const [manualBarcode, setManualBarcode] = useState('');
   const [barcodeMatches, setBarcodeMatches] = useState<Drug[] | null>(null);
   const [barcodeGlobalMatches, setBarcodeGlobalMatches] = useState<HybridDrugRecord[]>([]);
@@ -128,6 +147,11 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
   const barcodeVideoRef = useRef<HTMLVideoElement | null>(null);
   const barcodeControlsRef = useRef<{ stop: () => void } | null>(null);
   const barcodeHandledRef = useRef(false);
+  const barcodeTrackRef = useRef<MediaStreamTrack | null>(null);
+  const [barcodeZoom, setBarcodeZoom] = useState(1);
+  const [barcodeHwZoomSupported, setBarcodeHwZoomSupported] = useState(false);
+  const [barcodeTorchSupported, setBarcodeTorchSupported] = useState(false);
+  const [barcodeTorchOn, setBarcodeTorchOn] = useState(false);
 
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [ocrLoading, setOcrLoading] = useState(false);
@@ -135,7 +159,20 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
   const [scanResult, setScanResult] = useState<ScanResponse | null>(null);
   const [lastBarcodeDecoded, setLastBarcodeDecoded] = useState<string | null>(null);
 
-  // Prescription Reader State
+  // Prescription Reader + Crop/Enhance Studio State
+  const [rxRawImageUrl, setRxRawImageUrl] = useState<string | null>(null);
+  const [rxCropMode, setRxCropMode] = useState(false);
+  const [rxCropRect, setRxCropRect] = useState<NormalizedCropRect>(DEFAULT_RX_FOCUS_CROP);
+  const [rxAutoContrast, setRxAutoContrast] = useState(true);
+  const [rxEnhancing, setRxEnhancing] = useState(false);
+  const cropStageRef = useRef<HTMLDivElement | null>(null);
+  const cropDragRef = useRef<{
+    type: 'move' | 'nw' | 'ne' | 'sw' | 'se';
+    startX: number;
+    startY: number;
+    startRect: NormalizedCropRect;
+  } | null>(null);
+
   const [rxPreviewUrl, setRxPreviewUrl] = useState<string | null>(null);
   const [rxLoading, setRxLoading] = useState(false);
   const [rxError, setRxError] = useState<string | null>(null);
@@ -184,7 +221,13 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
       stream.getTracks().forEach((t) => t.stop());
       videoRef.current.srcObject = null;
     }
+    activeTrackRef.current = null;
     setCameraActive(false);
+    setTorchOn(false);
+    setTorchSupported(false);
+    setHwZoomSupported(false);
+    setCameraZoom(1);
+    setTorchNotice(null);
   };
 
   useEffect(() => {
@@ -236,6 +279,11 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
       stream.getTracks().forEach((t) => t.stop());
       barcodeVideoRef.current.srcObject = null;
     }
+    barcodeTrackRef.current = null;
+    setBarcodeTorchOn(false);
+    setBarcodeTorchSupported(false);
+    setBarcodeHwZoomSupported(false);
+    setBarcodeZoom(1);
   }, []);
 
   const closeBarcodeScanner = useCallback(() => {
@@ -295,8 +343,8 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
         {
           video: {
             facingMode: { ideal: 'environment' },
-            width: { ideal: 1280 },
-            height: { ideal: 720 },
+            width: { ideal: 1080 },
+            height: { ideal: 1440 },
           },
         },
         videoEl,
@@ -319,6 +367,17 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
           return;
         }
         barcodeControlsRef.current = controls;
+        const stream = videoEl.srcObject as MediaStream | null;
+        const track = stream?.getVideoTracks?.()[0] || null;
+        barcodeTrackRef.current = track;
+        if (track && typeof track.getCapabilities === 'function') {
+          const caps = track.getCapabilities() as MediaTrackCapabilities & {
+            zoom?: { min: number; max: number };
+            torch?: boolean;
+          };
+          setBarcodeTorchSupported(Boolean(caps.torch));
+          setBarcodeHwZoomSupported(Boolean(caps.zoom && caps.zoom.max > 1));
+        }
       })
       .catch(() => {
         if (!cancelled) {
@@ -334,8 +393,39 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
     };
   }, [barcodeScannerOpen, lookupBarcodeInDb, stopBarcodeCameraStream]);
 
+  const handleBarcodeZoomChange = (nextZoom: number) => {
+    setBarcodeZoom(nextZoom);
+    const track = barcodeTrackRef.current;
+    if (track && barcodeHwZoomSupported && typeof track.getCapabilities === 'function') {
+      const caps = track.getCapabilities() as MediaTrackCapabilities & {
+        zoom?: { min: number; max: number };
+      };
+      if (caps.zoom) {
+        const mapped = Math.min(caps.zoom.max, Math.max(caps.zoom.min, nextZoom));
+        void track
+          .applyConstraints({ advanced: [{ zoom: mapped } as MediaTrackConstraintSet] })
+          .catch(() => undefined);
+      }
+    }
+  };
+
+  const toggleBarcodeTorch = async () => {
+    const track = barcodeTrackRef.current;
+    if (!track || !barcodeTorchSupported) return;
+    const next = !barcodeTorchOn;
+    try {
+      await track.applyConstraints({
+        advanced: [{ torch: next } as MediaTrackConstraintSet],
+      });
+      setBarcodeTorchOn(next);
+    } catch {
+      setBarcodeTorchSupported(false);
+    }
+  };
+
   const startLiveCamera = async () => {
     setCameraError(null);
+    setTorchNotice(null);
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
       setCameraError('المتصفح الحالي لا يدعم البث الحي للكاميرا. يمكنك فتح كاميرا الهاتف أو اختيار صورة من المعرض.');
       return;
@@ -345,8 +435,16 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
     try {
       const reader = new BrowserMultiFormatReader();
       setCameraActive(true);
+      setCameraZoom(1);
+      setTorchOn(false);
       const controls = await reader.decodeFromConstraints(
-        { video: { facingMode: { ideal: 'environment' } } },
+        {
+          video: {
+            facingMode: { ideal: 'environment' },
+            width: { ideal: 1080 },
+            height: { ideal: 1440 },
+          },
+        },
         videoRef.current!,
         (result) => {
           if (result && mode === 'package') {
@@ -358,9 +456,55 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
         }
       );
       controlsRef.current = controls;
+      const stream = videoRef.current?.srcObject as MediaStream | null;
+      const track = stream?.getVideoTracks?.()[0] || null;
+      activeTrackRef.current = track;
+      if (track && typeof track.getCapabilities === 'function') {
+        const caps = track.getCapabilities() as MediaTrackCapabilities & {
+          zoom?: { min: number; max: number };
+          torch?: boolean;
+        };
+        setTorchSupported(Boolean(caps.torch));
+        setHwZoomSupported(Boolean(caps.zoom && caps.zoom.max > 1));
+      }
     } catch {
       setCameraActive(false);
       setCameraError('تعذر تشغيل البث المباشر للكاميرا (تأكد من منح الإذن أو استخدم كاميرا الهاتف / اختيار صورة من المعرض).');
+    }
+  };
+
+  const handleCameraZoomChange = (nextZoom: number) => {
+    setCameraZoom(nextZoom);
+    const track = activeTrackRef.current;
+    if (track && hwZoomSupported && typeof track.getCapabilities === 'function') {
+      const caps = track.getCapabilities() as MediaTrackCapabilities & {
+        zoom?: { min: number; max: number };
+      };
+      if (caps.zoom) {
+        const mapped = Math.min(caps.zoom.max, Math.max(caps.zoom.min, nextZoom));
+        void track
+          .applyConstraints({ advanced: [{ zoom: mapped } as MediaTrackConstraintSet] })
+          .catch(() => undefined);
+      }
+    }
+  };
+
+  const toggleCameraTorch = async () => {
+    const track = activeTrackRef.current;
+    if (!track || !torchSupported) {
+      setTorchNotice('تشغيل الفلاش غير مدعوم على هذا الجهاز أو المتصفح.');
+      setTimeout(() => setTorchNotice(null), 2800);
+      return;
+    }
+    const next = !torchOn;
+    try {
+      await track.applyConstraints({
+        advanced: [{ torch: next } as MediaTrackConstraintSet],
+      });
+      setTorchOn(next);
+    } catch {
+      setTorchNotice('تعذر التحكم في الفلاش من المتصفح.');
+      setTimeout(() => setTorchNotice(null), 2800);
     }
   };
 
@@ -453,26 +597,108 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
     }
   };
 
+  const enterPrescriptionCropStudio = (rawDataUrl: string) => {
+    setRxRawImageUrl(rawDataUrl);
+    setRxPreviewUrl(rawDataUrl);
+    setRxCropRect(DEFAULT_RX_FOCUS_CROP);
+    setRxCropMode(true);
+    setRxResult(null);
+    setRxError(null);
+  };
+
+  const analyzeSelectedPrescriptionRegion = async () => {
+    if (!rxRawImageUrl) return;
+    setRxEnhancing(true);
+    setRxError(null);
+    try {
+      const enhanced = await cropAndEnhancePrescriptionImage(rxRawImageUrl, rxCropRect, rxAutoContrast);
+      setRxPreviewUrl(enhanced.dataUrl);
+      setRxCropMode(false);
+      await runGeminiPrescription(enhanced.dataUrl, enhanced.mimeType);
+    } catch (err) {
+      setRxError(err instanceof Error ? err.message : 'تعذر قص وتحسين صورة الروشتة.');
+    } finally {
+      setRxEnhancing(false);
+    }
+  };
+
+  const handleCropPointerDown = (
+    e: React.PointerEvent,
+    type: 'move' | 'nw' | 'ne' | 'sw' | 'se'
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    cropDragRef.current = {
+      type,
+      startX: e.clientX,
+      startY: e.clientY,
+      startRect: { ...rxCropRect },
+    };
+  };
+
+  const handleCropPointerMove = (e: React.PointerEvent) => {
+    const drag = cropDragRef.current;
+    const stage = cropStageRef.current;
+    if (!drag || !stage) return;
+    const rect = stage.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+
+    const dx = (e.clientX - drag.startX) / rect.width;
+    const dy = (e.clientY - drag.startY) / rect.height;
+    const minSize = 0.14;
+    const s = drag.startRect;
+
+    if (drag.type === 'move') {
+      const nextX = Math.max(0, Math.min(1 - s.w, s.x + dx));
+      const nextY = Math.max(0, Math.min(1 - s.h, s.y + dy));
+      setRxCropRect({ ...s, x: nextX, y: nextY });
+      return;
+    }
+
+    let x = s.x;
+    let y = s.y;
+    let w = s.w;
+    let h = s.h;
+
+    if (drag.type === 'nw' || drag.type === 'sw') {
+      const maxDx = s.w - minSize;
+      const clampedDx = Math.max(-s.x, Math.min(maxDx, dx));
+      x = s.x + clampedDx;
+      w = s.w - clampedDx;
+    } else {
+      w = Math.max(minSize, Math.min(1 - s.x, s.w + dx));
+    }
+
+    if (drag.type === 'nw' || drag.type === 'ne') {
+      const maxDy = s.h - minSize;
+      const clampedDy = Math.max(-s.y, Math.min(maxDy, dy));
+      y = s.y + clampedDy;
+      h = s.h - clampedDy;
+    } else {
+      h = Math.max(minSize, Math.min(1 - s.y, s.h + dy));
+    }
+
+    setRxCropRect({ x, y, w, h });
+  };
+
+  const handleCropPointerUp = () => {
+    cropDragRef.current = null;
+  };
+
   const captureFromLiveCamera = () => {
     const video = videoRef.current;
     if (!video || video.readyState < 2) return;
 
-    const canvas = document.createElement('canvas');
-    const scale = Math.min(1, 1400 / (video.videoWidth || 1280));
-    canvas.width = Math.round((video.videoWidth || 1280) * scale);
-    canvas.height = Math.round((video.videoHeight || 720) * scale);
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-
-    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
-    const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
+    const cssScale = hwZoomSupported ? 1 : cameraZoom;
+    const dataUrl = captureZoomedVideoFrame(video, cssScale);
+    if (!dataUrl) return;
     stopCamera();
     if (mode === 'prescription') {
-      setRxPreviewUrl(dataUrl);
-      runGeminiPrescription(dataUrl, 'image/jpeg');
+      enterPrescriptionCropStudio(dataUrl);
     } else {
       setPreviewUrl(dataUrl);
-      runGeminiOcr(dataUrl, 'image/jpeg');
+      void runGeminiOcr(dataUrl, 'image/jpeg');
     }
   };
 
@@ -481,8 +707,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
     try {
       const { dataUrl, mimeType } = await prepareImageDataUrl(file);
       if (mode === 'prescription') {
-        setRxPreviewUrl(dataUrl);
-        await runGeminiPrescription(dataUrl, mimeType);
+        enterPrescriptionCropStudio(dataUrl);
       } else {
         setPreviewUrl(dataUrl);
         try {
@@ -514,10 +739,12 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
   };
 
   const currentPreviewUrl = mode === 'prescription' ? rxPreviewUrl : previewUrl;
-  const isAnalyzing = mode === 'prescription' ? rxLoading : ocrLoading;
+  const isAnalyzing = mode === 'prescription' ? rxLoading || rxEnhancing : ocrLoading;
 
   const clearPreview = () => {
     if (mode === 'prescription') {
+      setRxRawImageUrl(null);
+      setRxCropMode(false);
       setRxPreviewUrl(null);
       setRxResult(null);
       setRxError(null);
@@ -557,8 +784,8 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
             </h1>
             <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-300">
               {mode === 'package'
-                ? 'صوّر عبوة الدواء أو الباركود مباشرة بالكاميرا، أو اختر صورة محفوظة من معرض الصور لتحليلها وعرض النشرة الكاملة والبدائل.'
-                : 'صوّر الروشتة الطبية بالكاميرا أو اختر صورتها من المعرض ليقوم الذكاء الاصطناعي باستخراج الأدوية وعرض نشراتها الداخلية وبدائلها.'}
+                ? 'صوّر عبوة الدواء أو الباركود بالكاميرا الطولية أو اختر صورة محفوظة من المعرض لتحليلها وعرض النشرة الكاملة والبدائل.'
+                : 'صوّر الروشتة بالكاميرا الطولية مع التكبير والفلاش، وحدّد اسم الدواء لتحسين وضوح الخط اليدوي واستخراج الأدوية بأمان.'}
             </p>
           </div>
 
@@ -590,14 +817,14 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
           </div>
         </div>
 
-        {/* Camera / Gallery Upload Area */}
+        {/* Portrait Camera / Crop Studio / Gallery Upload Area */}
         <div className="mt-6 grid grid-cols-1 gap-6 lg:grid-cols-12">
           <div className="space-y-4 lg:col-span-7">
-            {/* Viewport is hidden until camera is active or a photo is selected — no empty black box */}
+            {/* Portrait Camera & Preview Viewport — hidden until active or image chosen */}
             <div
               className={
-                cameraActive || currentPreviewUrl
-                  ? 'relative flex aspect-video items-center justify-center overflow-hidden rounded-2xl border border-slate-200 bg-slate-950 dark:border-slate-800'
+                cameraActive || currentPreviewUrl || (mode === 'prescription' && rxCropMode && rxRawImageUrl)
+                  ? 'relative mx-auto flex aspect-[3/4] min-h-[60vh] w-full max-w-[440px] items-center justify-center overflow-hidden rounded-3xl border border-slate-200 bg-slate-950 shadow-xl dark:border-slate-800'
                   : 'hidden'
               }
             >
@@ -605,44 +832,251 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                 ref={videoRef}
                 playsInline
                 muted
-                className={`h-full w-full object-cover ${cameraActive ? 'block' : 'hidden'}`}
+                style={!hwZoomSupported && cameraZoom > 1 ? { transform: `scale(${cameraZoom})` } : undefined}
+                className={`h-full w-full origin-center object-cover transition-transform duration-150 ${
+                  cameraActive ? 'block' : 'hidden'
+                }`}
               />
 
-              {!cameraActive && currentPreviewUrl && (
+              {/* Live Camera Overlays: Torch + Zoom Slider (1x - 3x) */}
+              {cameraActive && (
                 <>
+                  <div className="pointer-events-none absolute inset-5 rounded-2xl border-2 border-dashed border-teal-400/75" />
+
+                  <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={toggleCameraTorch}
+                      aria-label={torchOn ? 'إطفاء الفلاش' : 'تشغيل الفلاش'}
+                      className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-extrabold shadow-md backdrop-blur-sm transition-colors ${
+                        torchOn
+                          ? 'bg-amber-400 text-slate-950'
+                          : 'bg-slate-900/75 text-white hover:bg-slate-900'
+                      }`}
+                    >
+                      {torchOn ? <Flashlight className="h-4 w-4" /> : <FlashlightOff className="h-4 w-4" />}
+                      <span>{torchOn ? 'الفلاش يعمل' : 'الفلاش'}</span>
+                    </button>
+
+                    <span
+                      className="font-mono-num rounded-xl bg-slate-900/80 px-2.5 py-1 text-xs font-extrabold text-emerald-300 backdrop-blur-sm"
+                      dir="ltr"
+                    >
+                      {cameraZoom.toFixed(1)}x
+                    </span>
+                  </div>
+
+                  {torchNotice && (
+                    <div className="absolute top-14 left-3 right-3 rounded-xl bg-slate-900/90 px-3 py-2 text-center text-[11px] font-bold text-amber-200 shadow-lg backdrop-blur-sm">
+                      {torchNotice}
+                    </div>
+                  )}
+
+                  <div className="absolute bottom-3 left-3 right-3 rounded-2xl bg-slate-950/75 px-3.5 py-2.5 backdrop-blur-md">
+                    <div className="flex items-center gap-2.5 text-white">
+                      <ZoomIn className="h-4 w-4 shrink-0 text-emerald-300" />
+                      <input
+                        type="range"
+                        min={1}
+                        max={3}
+                        step={0.1}
+                        value={cameraZoom}
+                        onChange={(e) => handleCameraZoomChange(Number(e.target.value))}
+                        aria-label="تكبير الكاميرا من 1x إلى 3x"
+                        className="h-2 w-full cursor-pointer accent-emerald-400"
+                      />
+                      <span className="font-mono-num text-[11px] font-bold text-emerald-200" dir="ltr">
+                        3.0x
+                      </span>
+                    </div>
+                  </div>
+                </>
+              )}
+
+              {/* Interactive Prescription Crop / Focus Box Stage */}
+              {!cameraActive && mode === 'prescription' && rxCropMode && rxRawImageUrl && (
+                <div
+                  ref={cropStageRef}
+                  onPointerMove={handleCropPointerMove}
+                  onPointerUp={handleCropPointerUp}
+                  onPointerCancel={handleCropPointerUp}
+                  className="relative h-full w-full select-none touch-none bg-slate-950"
+                >
                   <img
-                    src={currentPreviewUrl}
-                    alt={mode === 'prescription' ? 'معاينة صورة الروشتة' : 'معاينة عبوة الدواء'}
-                    className="h-full w-full object-contain"
+                    src={rxRawImageUrl}
+                    alt="تحديد منطقة الدواء في الروشتة"
+                    className={`h-full w-full object-contain pointer-events-none ${
+                      rxAutoContrast ? 'contrast-125 brightness-105' : ''
+                    }`}
                   />
+                  {/* Darkened backdrop + Draggable Focus Box */}
+                  <div
+                    onPointerDown={(e) => handleCropPointerDown(e, 'move')}
+                    style={{
+                      left: `${rxCropRect.x * 100}%`,
+                      top: `${rxCropRect.y * 100}%`,
+                      width: `${rxCropRect.w * 100}%`,
+                      height: `${rxCropRect.h * 100}%`,
+                    }}
+                    className="absolute cursor-move rounded-xl border-2 border-emerald-400 shadow-[0_0_0_9999px_rgba(2,6,23,0.58)]"
+                  >
+                    <span className="pointer-events-none absolute -top-6 right-1 rounded-md bg-emerald-600 px-2 py-0.5 text-[10px] font-extrabold text-white whitespace-nowrap shadow-xs">
+                      اسحب لتحديد اسم الدواء
+                    </span>
+
+                    {/* 4 Resize Corner Handles */}
+                    <button
+                      type="button"
+                      aria-label="تعديل الزاوية العلوية اليسرى"
+                      onPointerDown={(e) => handleCropPointerDown(e, 'nw')}
+                      className="absolute -top-2 -left-2 h-5 w-5 cursor-nwse-resize rounded-full border-2 border-white bg-emerald-500 shadow-md"
+                    />
+                    <button
+                      type="button"
+                      aria-label="تعديل الزاوية العلوية اليمنى"
+                      onPointerDown={(e) => handleCropPointerDown(e, 'ne')}
+                      className="absolute -top-2 -right-2 h-5 w-5 cursor-nesw-resize rounded-full border-2 border-white bg-emerald-500 shadow-md"
+                    />
+                    <button
+                      type="button"
+                      aria-label="تعديل الزاوية السفلية اليسرى"
+                      onPointerDown={(e) => handleCropPointerDown(e, 'sw')}
+                      className="absolute -bottom-2 -left-2 h-5 w-5 cursor-nesw-resize rounded-full border-2 border-white bg-emerald-500 shadow-md"
+                    />
+                    <button
+                      type="button"
+                      aria-label="تعديل الزاوية السفلية اليمنى"
+                      onPointerDown={(e) => handleCropPointerDown(e, 'se')}
+                      className="absolute -bottom-2 -right-2 h-5 w-5 cursor-nwse-resize rounded-full border-2 border-white bg-emerald-500 shadow-md"
+                    />
+                  </div>
+
                   {!isAnalyzing && (
                     <button
                       type="button"
                       onClick={clearPreview}
                       aria-label="إزالة الصورة واختيار صورة أخرى"
-                      className="absolute top-3 left-3 inline-flex items-center gap-1 rounded-xl bg-slate-900/80 px-2.5 py-1.5 text-[11px] font-bold text-white shadow-md backdrop-blur-xs hover:bg-slate-900"
+                      className="absolute top-3 left-3 z-10 inline-flex items-center gap-1 rounded-xl bg-slate-900/85 px-2.5 py-1.5 text-[11px] font-bold text-white shadow-md backdrop-blur-xs hover:bg-slate-900"
                     >
                       <X className="h-3.5 w-3.5" />
-                      <span>مسح الصورة</span>
+                      <span>مسح</span>
                     </button>
+                  )}
+                </div>
+              )}
+
+              {/* Standard Analyzed Preview */}
+              {!cameraActive && !(mode === 'prescription' && rxCropMode) && currentPreviewUrl && (
+                <>
+                  <img
+                    src={currentPreviewUrl}
+                    alt={mode === 'prescription' ? 'معاينة صورة الروشتة المحسنة' : 'معاينة عبوة الدواء'}
+                    className="h-full w-full object-contain"
+                  />
+                  {!isAnalyzing && (
+                    <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={clearPreview}
+                        aria-label="إزالة الصورة واختيار صورة أخرى"
+                        className="inline-flex items-center gap-1 rounded-xl bg-slate-900/80 px-2.5 py-1.5 text-[11px] font-bold text-white shadow-md backdrop-blur-xs hover:bg-slate-900"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                        <span>مسح الصورة</span>
+                      </button>
+
+                      {mode === 'prescription' && rxRawImageUrl && (
+                        <button
+                          type="button"
+                          onClick={() => setRxCropMode(true)}
+                          className="inline-flex items-center gap-1 rounded-xl bg-emerald-700/90 px-3 py-1.5 text-[11px] font-extrabold text-white shadow-md backdrop-blur-xs hover:bg-emerald-800"
+                        >
+                          <Crop className="h-3.5 w-3.5" />
+                          <span>تعديل منطقة القص</span>
+                        </button>
+                      )}
+                    </div>
                   )}
                   {isAnalyzing && (
                     <div className="absolute inset-0 flex flex-col items-center justify-center gap-2.5 bg-slate-950/65 text-white backdrop-blur-xs">
                       <Loader2 className="h-8 w-8 animate-spin text-emerald-400" />
-                      <p className="text-xs font-bold">
+                      <p className="px-4 text-center text-xs font-bold">
                         {mode === 'prescription'
-                          ? 'جاري قراءة الروشتة بالذكاء الاصطناعي...'
+                          ? 'جاري تحسين وضوح الخط وقراءة الروشتة بأقصى دقة...'
                           : 'جاري تحليل الصورة ومطابقة النشرة الطبية والبدائل...'}
                       </p>
                     </div>
                   )}
                 </>
               )}
-
-              {cameraActive && (
-                <div className="pointer-events-none absolute inset-6 rounded-xl border-2 border-dashed border-teal-400/70" />
-              )}
             </div>
+
+            {/* Prescription Crop & Enhancement Controls Panel */}
+            {!cameraActive && mode === 'prescription' && rxCropMode && rxRawImageUrl && (
+              <div className="mx-auto w-full max-w-[440px] space-y-3 rounded-2xl border border-emerald-200 bg-emerald-50/70 p-4 dark:border-emerald-900/60 dark:bg-emerald-950/30">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-extrabold text-emerald-950 dark:text-emerald-200">
+                    <Crop className="h-4 w-4 text-emerald-700 dark:text-emerald-400" />
+                    <span>تحديد منطقة اسم الدواء قبل التحليل</span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setRxCropRect(DEFAULT_RX_FOCUS_CROP)}
+                      className="rounded-lg border border-emerald-300 bg-white px-2.5 py-1 text-[11px] font-bold text-emerald-900 hover:bg-emerald-100 dark:border-emerald-800 dark:bg-slate-900 dark:text-emerald-200"
+                    >
+                      سطر الدواء
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setRxCropRect(FULL_RX_CROP)}
+                      className="rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                    >
+                      الروشتة كاملة
+                    </button>
+                  </div>
+                </div>
+
+                {/* Contrast Enhancement Toggle */}
+                <button
+                  type="button"
+                  onClick={() => setRxAutoContrast((prev) => !prev)}
+                  className={`flex w-full items-center justify-between rounded-xl border px-3 py-2 text-xs font-bold transition-colors ${
+                    rxAutoContrast
+                      ? 'border-emerald-400 bg-white text-emerald-900 dark:border-emerald-700 dark:bg-slate-900 dark:text-emerald-200'
+                      : 'border-slate-300 bg-slate-50 text-slate-600 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-400'
+                  }`}
+                >
+                  <span className="flex items-center gap-2">
+                    <SlidersHorizontal className="h-4 w-4 text-emerald-600" />
+                    <span>تحسين التباين والحدة تلقائياً لإبراز خط الطبيب</span>
+                  </span>
+                  <span
+                    className={`rounded-md px-2 py-0.5 text-[10px] font-extrabold ${
+                      rxAutoContrast
+                        ? 'bg-emerald-600 text-white'
+                        : 'bg-slate-300 text-slate-700 dark:bg-slate-700 dark:text-slate-300'
+                    }`}
+                  >
+                    {rxAutoContrast ? 'مُفعّل' : 'متوقف'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={analyzeSelectedPrescriptionRegion}
+                  disabled={isAnalyzing}
+                  className="btn-3d-emerald inline-flex min-h-[46px] w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-extrabold disabled:opacity-60"
+                >
+                  {isAnalyzing ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Sparkles className="h-4 w-4" />
+                  )}
+                  <span>{isAnalyzing ? 'جاري تحسين وقراءة المنطقة المحددة...' : 'تحسين وقراءة الجزء المحدد الآن'}</span>
+                </button>
+              </div>
+            )}
 
             {cameraError && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
@@ -677,8 +1111,8 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                     disabled={isAnalyzing}
                     className="btn-3d-royal inline-flex h-12 flex-1 items-center justify-center gap-2 rounded-xl px-4 text-xs font-extrabold disabled:opacity-60"
                   >
-                    {isAnalyzing ? <Loader2 className="h-4 w-4 animate-spin" /> : <Sparkles className="h-4 w-4" />}
-                    <span>{mode === 'prescription' ? 'التقاط وقراءة الروشتة' : 'التقاط وقراءة العبوة'}</span>
+                    <Sparkles className="h-4 w-4" />
+                    <span>{mode === 'prescription' ? 'التقاط وتحديد الدواء' : 'التقاط وقراءة العبوة'}</span>
                   </button>
                   <button
                     type="button"
@@ -1310,6 +1744,17 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
 
       {mode === 'prescription' && rxResult && (
         <section className="space-y-6 rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800 dark:bg-slate-900">
+          {/* Mandatory Pharmacist Verification Safety Banner */}
+          <div className="flex items-start gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs leading-relaxed text-amber-950 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+            <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-amber-700 dark:text-amber-400" />
+            <div>
+              <p className="font-extrabold">تنبيه الأمان الدوائي ومنع التخمين:</p>
+              <p className="mt-0.5 font-bold">
+                يرجى مطابقة اسم الدواء والتركيز مع الصيدلي المختص قبل الاستخدام.
+              </p>
+            </div>
+          </div>
+
           <div className="border-b border-slate-100 pb-4 dark:border-slate-800">
             <h2 className="font-display text-lg font-bold text-slate-900 dark:text-white">
               الأدوية المستخرجة من الروشتة ({rxResult.medications.length})
@@ -1333,7 +1778,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
 
           {rxResult.medications.length === 0 ? (
             <div className="rounded-xl border border-slate-200 p-6 text-center text-sm text-slate-500 dark:border-slate-800 dark:text-slate-400">
-              لم يتضح أي اسم دواء في هذه الصورة؛ جرب التقاط صورة أقرب وأكثر وضوحاً للروشتة.
+              لم يتضح أي اسم دواء في هذه المنطقة؛ جرب تعديل مربع القص حول اسم الدواء مع تفعيل تحسين التباين.
             </div>
           ) : (
             <div className="space-y-4">
@@ -1349,10 +1794,16 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                   : {
                       trade_name_ar: med.extracted.normalizedNameAr,
                       trade_name_en: med.extracted.normalizedNameEn,
-                      active_ingredient: '',
+                      active_ingredient: med.extracted.activeIngredient || '',
                       strength: med.extracted.strengthOrDose || '',
                       dosage_form: med.extracted.dosageForm || '',
                     };
+
+                const confPercent =
+                  typeof med.extracted.confidencePercent === 'number' ? med.extracted.confidencePercent : null;
+                const possibleAlts = Array.isArray(med.extracted.possibleAlternatives)
+                  ? med.extracted.possibleAlternatives
+                  : [];
 
                 return (
                   <div
@@ -1365,7 +1816,17 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                           <Pill className="h-5 w-5" />
                         </div>
                         <div>
-                          <h3 className="font-display text-base font-bold text-slate-900 dark:text-white">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="rounded-md bg-emerald-100 px-2 py-0.5 text-[11px] font-extrabold text-emerald-900 dark:bg-emerald-950 dark:text-emerald-300">
+                              الاحتمال الأرجح
+                            </span>
+                            {confPercent !== null && (
+                              <span className="font-mono-num text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                                نسبة الثقة: {confPercent}%
+                              </span>
+                            )}
+                          </div>
+                          <h3 className="font-display mt-1 text-base font-bold text-slate-900 dark:text-white">
                             {med.extracted.normalizedNameAr}
                           </h3>
                           <p className="font-mono-num text-xs text-slate-500" dir="ltr">
@@ -1374,6 +1835,11 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                               ? ` (المكتوب: ${med.extracted.rawName})`
                               : ''}
                           </p>
+                          {med.extracted.activeIngredient && (
+                            <p className="mt-0.5 text-xs font-semibold text-teal-700 dark:text-teal-400" dir="ltr">
+                              المادة الفعالة: {med.extracted.activeIngredient}
+                            </p>
+                          )}
                         </div>
                       </div>
 
@@ -1393,6 +1859,55 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                         </button>
                       </div>
                     </div>
+
+                    {/* Possible Handwriting Candidates (Zero-Guessing Safety) */}
+                    {(med.extracted.isAmbiguous || possibleAlts.length > 0) && (
+                      <div className="rounded-xl border border-amber-300/80 bg-amber-50/85 p-3.5 dark:border-amber-800/80 dark:bg-amber-950/35">
+                        <p className="text-xs font-extrabold text-amber-950 dark:text-amber-200">
+                          احتمالات بديلة محتملة من نفس شكل الحروف (بدون تخمين قاطع):
+                        </p>
+                        {possibleAlts.length > 0 ? (
+                          <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                            {possibleAlts.map((cand, cIdx) => (
+                              <div
+                                key={`${cand.nameEn}-${cIdx}`}
+                                className="flex items-center justify-between gap-2 rounded-xl border border-amber-200 bg-white px-3 py-2 text-right dark:border-amber-900/70 dark:bg-slate-900"
+                              >
+                                <div className="min-w-0">
+                                  <p className="truncate text-xs font-extrabold text-slate-900 dark:text-white">
+                                    {cand.nameAr}
+                                  </p>
+                                  <p className="truncate font-mono-num text-[11px] text-slate-500" dir="ltr">
+                                    {[cand.nameEn, cand.strength, cand.dosageForm].filter(Boolean).join(' · ')}
+                                  </p>
+                                  {cand.activeIngredient && (
+                                    <p className="truncate text-[10px] font-semibold text-teal-700 dark:text-teal-400" dir="ltr">
+                                      {cand.activeIngredient}
+                                    </p>
+                                  )}
+                                  {cand.reason && (
+                                    <p className="mt-0.5 text-[10px] text-amber-800 dark:text-amber-300">
+                                      {cand.reason}
+                                    </p>
+                                  )}
+                                </div>
+                                <button
+                                  type="button"
+                                  onClick={() => onSearchInCatalog(cand.nameEn || cand.nameAr)}
+                                  className="shrink-0 rounded-lg border border-teal-300 bg-teal-50 px-2.5 py-1.5 text-[11px] font-bold text-teal-900 hover:bg-teal-100 dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-200"
+                                >
+                                  بحث
+                                </button>
+                              </div>
+                            ))}
+                          </div>
+                        ) : (
+                          <p className="mt-1 text-[11px] text-amber-900 dark:text-amber-300">
+                            الخط اليدوي غير حاسم بنسبة عالية — يرجى التأكد من الصيدلي عند الصرف.
+                          </p>
+                        )}
+                      </div>
+                    )}
 
                     {/* Prominent Action Row directly under the medication name */}
                     <div className="flex flex-wrap items-center gap-2">
@@ -1619,14 +2134,50 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
               </button>
             </div>
 
-            <div className="relative aspect-[4/3] w-full overflow-hidden bg-black">
+            <div className="relative mx-auto aspect-[3/4] min-h-[54vh] w-full max-w-[420px] overflow-hidden bg-black">
               <video
                 ref={barcodeVideoRef}
                 playsInline
                 muted
                 autoPlay
-                className="h-full w-full object-cover"
+                style={
+                  !barcodeHwZoomSupported && barcodeZoom > 1
+                    ? { transform: `scale(${barcodeZoom})` }
+                    : undefined
+                }
+                className="h-full w-full origin-center object-cover transition-transform duration-150"
               />
+
+              {/* Top Barcode Torch + Zoom Badge */}
+              {!barcodeScannerError && (
+                <div className="absolute top-3 left-3 right-3 z-10 flex items-center justify-between gap-2">
+                  {barcodeTorchSupported ? (
+                    <button
+                      type="button"
+                      onClick={toggleBarcodeTorch}
+                      aria-label={barcodeTorchOn ? 'إطفاء الفلاش' : 'تشغيل الفلاش'}
+                      className={`inline-flex min-h-[38px] items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-extrabold shadow-md backdrop-blur-sm ${
+                        barcodeTorchOn
+                          ? 'bg-amber-400 text-slate-950'
+                          : 'bg-slate-900/75 text-white hover:bg-slate-900'
+                      }`}
+                    >
+                      {barcodeTorchOn ? <Flashlight className="h-4 w-4" /> : <FlashlightOff className="h-4 w-4" />}
+                      <span>{barcodeTorchOn ? 'الفلاش يعمل' : 'الفلاش'}</span>
+                    </button>
+                  ) : (
+                    <span className="rounded-xl bg-slate-900/75 px-3 py-1.5 text-[11px] font-bold text-teal-200 backdrop-blur-sm">
+                      كاميرا طولية
+                    </span>
+                  )}
+                  <span
+                    className="font-mono-num rounded-xl bg-slate-900/80 px-2.5 py-1 text-xs font-extrabold text-emerald-300 backdrop-blur-sm"
+                    dir="ltr"
+                  >
+                    {barcodeZoom.toFixed(1)}x
+                  </span>
+                </div>
+              )}
 
               {/* Centered Red / Teal Barcode Targeting Frame */}
               {!barcodeScannerError && (
@@ -1644,6 +2195,28 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                   <p className="mt-4 rounded-full bg-slate-950/75 px-3.5 py-1.5 text-center text-[11px] font-bold text-teal-100 backdrop-blur-xs">
                     ضع الباركود أو رمز QR داخل الإطار ليتم التقاطه والبحث فوراً
                   </p>
+                </div>
+              )}
+
+              {/* Bottom Barcode Zoom Slider */}
+              {!barcodeScannerError && (
+                <div className="absolute bottom-3 left-3 right-3 z-10 rounded-2xl bg-slate-950/75 px-3.5 py-2 backdrop-blur-md">
+                  <div className="flex items-center gap-2.5 text-white">
+                    <ZoomIn className="h-4 w-4 shrink-0 text-emerald-300" />
+                    <input
+                      type="range"
+                      min={1}
+                      max={3}
+                      step={0.1}
+                      value={barcodeZoom}
+                      onChange={(e) => handleBarcodeZoomChange(Number(e.target.value))}
+                      aria-label="تكبير كاميرا الباركود"
+                      className="h-2 w-full cursor-pointer accent-emerald-400"
+                    />
+                    <span className="font-mono-num text-[11px] font-bold text-emerald-200" dir="ltr">
+                      3.0x
+                    </span>
+                  </div>
                 </div>
               )}
 

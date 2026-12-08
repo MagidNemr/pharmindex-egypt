@@ -459,11 +459,12 @@ export const MedicalRadarView: React.FC = () => {
   const [gpsStatusMsg, setGpsStatusMsg] = useState<string>('يتم تحديد موقعك أو اختيار محافظتك من القائمة');
 
   const [places, setPlaces] = useState<MedicalPlace[]>([]);
+  const [activeRadiusKm, setActiveRadiusKm] = useState<number>(5);
   const [loadingPlaces, setLoadingPlaces] = useState(false);
   const [placesError, setPlacesError] = useState<string | null>(null);
   const [selectedPlaceId, setSelectedPlaceId] = useState<string | null>(null);
 
-  const cacheRef = useRef<Map<string, MedicalPlace[]>>(new Map());
+  const cacheRef = useRef<Map<string, { places: MedicalPlace[]; radiusKm: number }>>(new Map());
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapInstanceRef = useRef<maplibregl.Map | null>(null);
   const markersRef = useRef<maplibregl.Marker[]>([]);
@@ -537,11 +538,14 @@ export const MedicalRadarView: React.FC = () => {
     async (category: RadarCategory, lat: number, lng: number, bypassCache = false) => {
       const cacheKey = `${category}:${lat.toFixed(3)}:${lng.toFixed(3)}`;
       if (!bypassCache && cacheRef.current.has(cacheKey)) {
-        const cached = cacheRef.current.get(cacheKey) || [];
-        setPlaces(cached);
-        setSelectedPlaceId(cached[0]?.id || null);
-        setPlacesError(null);
-        return;
+        const cached = cacheRef.current.get(cacheKey);
+        if (cached) {
+          setPlaces(cached.places);
+          setActiveRadiusKm(cached.radiusKm);
+          setSelectedPlaceId(cached.places[0]?.id || null);
+          setPlacesError(null);
+          return;
+        }
       }
 
       setLoadingPlaces(true);
@@ -549,14 +553,20 @@ export const MedicalRadarView: React.FC = () => {
       try {
         let elements = await queryOverpass(category, lat, lng, 5000);
         let parsed = parsePlaces(elements, category, lat, lng);
+        let radiusKm = 5;
 
         if (parsed.length < 3) {
-          elements = await queryOverpass(category, lat, lng, 10000);
-          parsed = parsePlaces(elements, category, lat, lng);
+          const expandedElements = await queryOverpass(category, lat, lng, 10000);
+          const expandedParsed = parsePlaces(expandedElements, category, lat, lng);
+          if (expandedParsed.length > parsed.length) {
+            parsed = expandedParsed;
+            radiusKm = 10;
+          }
         }
 
-        cacheRef.current.set(cacheKey, parsed);
+        cacheRef.current.set(cacheKey, { places: parsed, radiusKm });
         setPlaces(parsed);
+        setActiveRadiusKm(radiusKm);
         setSelectedPlaceId(parsed[0]?.id || null);
       } catch (err) {
         setPlacesError(err instanceof Error && err.message ? err.message : OVERPASS_BUSY_MESSAGE);
@@ -805,19 +815,19 @@ export const MedicalRadarView: React.FC = () => {
         </div>
       )}
 
-      {/* Header Banner + 27 Egyptian Governorates Rounded Selector */}
+      {/* Header Banner + Governorate Rounded Selector */}
       <section className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-[#022c22] via-[#065f46] to-[#0f766e] p-5 text-white shadow-[0_22px_52px_-16px_rgba(2,44,34,0.6)] sm:p-7">
         <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
           <div>
             <div className="inline-flex items-center gap-2 rounded-xl bg-white/15 px-3 py-1 text-xs font-bold text-emerald-100 backdrop-blur-xs">
               <MapPin className="h-3.5 w-3.5" />
-              <span>الرادار الطبي الموحد 3D · نطاق 5 كيلومترات</span>
+              <span>الرادار الطبي الموحد 3D · نطاق {activeRadiusKm} كيلومترات</span>
             </div>
             <h1 className="font-display mt-2.5 text-xl font-extrabold sm:text-2xl">
               أقرب خدمة طبية حولك بخرائط 3D مجسمة
             </h1>
             <p className="mt-1 max-w-2xl text-xs leading-relaxed text-emerald-50/90 sm:text-sm">
-              يعرض حتى 20 نتيجة من أقرب الصيدليات ومعامل التحاليل والمستشفيات في نطاق 5 كم مرتبة من الأقرب للأبعد مع المسار والمباني المجسمة ثلاثية الأبعاد.
+              يعرض حتى 20 نتيجة من أقرب الصيدليات ومعامل التحاليل والمستشفيات في نطاق {activeRadiusKm} كم مرتبة من الأقرب للأبعد مع المسار والمباني المجسمة ثلاثية الأبعاد.
             </p>
           </div>
 
@@ -848,28 +858,32 @@ export const MedicalRadarView: React.FC = () => {
           </div>
         </div>
 
-        {/* Location status + Rounded 27 Governorates Dropdown */}
+        {/* Active 5km Location Status + Clean Rounded Governorate Selector */}
         <div className="mt-4 flex flex-col gap-3 rounded-2xl border border-white/15 bg-white/10 p-3.5 backdrop-blur-xs md:flex-row md:items-center md:justify-between">
-          <p className="flex items-center gap-2 text-xs font-semibold text-emerald-100">
-            <Navigation className="h-3.5 w-3.5 shrink-0 text-emerald-300" />
+          <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-emerald-100">
+            <Navigation className="h-4 w-4 shrink-0 text-emerald-300" />
             <span>
-              الموقع النشط: <strong className="text-white">{coords.label}</strong> — {gpsStatusMsg}
+              الموقع النشط:{' '}
+              <strong className="font-extrabold text-white">{coords.label}</strong>
+              <span className="mx-1.5 text-emerald-300">·</span>
+              <span className="font-bold text-emerald-200">في نطاق {activeRadiusKm} كم</span>
             </span>
-          </p>
+            <span className="text-[11px] text-emerald-100/85">— {gpsStatusMsg}</span>
+          </div>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2.5">
             <label
               htmlFor="egypt-governorate-select"
               className="text-xs font-bold text-emerald-100 whitespace-nowrap"
             >
-              المحافظة (27 محافظة):
+              اختر المحافظة:
             </label>
             <div className="relative min-w-[190px] sm:min-w-[220px]">
               <select
                 id="egypt-governorate-select"
                 value={selectedGovernorateId}
                 onChange={(e) => handleSelectGovernorate(e.target.value)}
-                className="h-11 w-full appearance-none rounded-2xl border border-white/30 bg-white/95 pr-4 pl-9 text-xs font-extrabold text-slate-900 shadow-sm transition-colors focus:border-amber-300 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+                className="h-11 w-full appearance-none rounded-full border border-white/35 bg-white/95 pr-4 pl-10 text-xs font-extrabold text-slate-900 shadow-sm transition-colors focus:border-amber-300 focus:outline-none dark:border-slate-700 dark:bg-slate-900 dark:text-white"
               >
                 {EGYPT_GOVERNORATES.map((gov) => (
                   <option key={gov.id} value={gov.id}>
@@ -877,7 +891,7 @@ export const MedicalRadarView: React.FC = () => {
                   </option>
                 ))}
               </select>
-              <ChevronDown className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-teal-800 dark:text-teal-300" />
+              <ChevronDown className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-teal-800 dark:text-teal-300" />
             </div>
           </div>
         </div>

@@ -616,18 +616,31 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
       </section>
 
       {/* Smart Fuzzy Search / Did You Mean Suggestion Banner */}
-      {hasActiveFilters && !loading && didYouMeanDrugs.length > 0 && (
+      {hasActiveFilters && didYouMeanDrugs.length > 0 && (
         <section
           aria-label="التصحيح التلقائي الذكي"
           className="rounded-2xl border border-amber-300 bg-amber-50/90 p-5 shadow-xs dark:border-amber-800 dark:bg-amber-950/40"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <p className="font-display text-base font-extrabold text-amber-950 dark:text-amber-200">
-                هل تقصد: <span className="text-teal-800 dark:text-teal-300">{didYouMeanDrugs[0].trade_name_ar}</span>؟
-              </p>
-              <p className="mt-0.5 text-xs text-amber-800 dark:text-amber-300">
-                لم نجد تطابقاً تاماً لـ «{searchQuery}» — إليك أقرب {didYouMeanDrugs.length} أدوية مشابهة:
+          <div className="flex flex-wrap items-center justify-between gap-2.5">
+            <div className="space-y-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <p className="font-display text-base font-extrabold text-amber-950 dark:text-amber-200">
+                  هل تقصد:
+                </p>
+                <button
+                  type="button"
+                  onClick={() => onSearchChange(didYouMeanDrugs[0].trade_name_ar)}
+                  className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-teal-300 bg-white px-3.5 py-1 font-display text-sm font-extrabold text-teal-800 shadow-xs transition-transform active:scale-95 hover:bg-teal-50 dark:border-teal-700 dark:bg-slate-900 dark:text-teal-300"
+                >
+                  <span>{didYouMeanDrugs[0].trade_name_ar}</span>
+                  <span className="font-mono-num text-xs opacity-75" dir="ltr">
+                    ({didYouMeanDrugs[0].trade_name_en})
+                  </span>
+                </button>
+                <span className="font-display text-base font-extrabold text-amber-950 dark:text-amber-200">؟</span>
+              </div>
+              <p className="text-xs text-amber-800 dark:text-amber-300">
+                لم نجد تطابقاً حرفياً لـ «{searchQuery}» — اضغط على الاسم الصحيح أعلاه أو تصفح أقرب {didYouMeanDrugs.length} أدوية مشابهة فوراً:
               </p>
             </div>
             {globalDrugs.length === 0 && !aiFallbackDrug && (
@@ -760,13 +773,15 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
       ) : (
         <>
           {/* Results Header */}
-          <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-            <span>
-              {showFavoritesOnly ? 'قائمة أدويتي المحفوظة: ' : 'النتائج المعروضة: '}
-              <strong className="font-mono-num text-slate-900 dark:text-white">{totalCount}</strong> مستحضر دوائي
-            </span>
-            <span>اضغط على أي دواء لعرض النشرة الكاملة والبدائل</span>
-          </div>
+          {(totalCount > 0 || didYouMeanDrugs.length === 0) && (
+            <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+              <span>
+                {showFavoritesOnly ? 'قائمة أدويتي المحفوظة: ' : 'النتائج المعروضة: '}
+                <strong className="font-mono-num text-slate-900 dark:text-white">{totalCount}</strong> مستحضر دوائي
+              </span>
+              <span>اضغط على أي دواء لعرض النشرة الكاملة والبدائل</span>
+            </div>
+          )}
 
           {loading ? (
             <div className="grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3">

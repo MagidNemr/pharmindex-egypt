@@ -1,20 +1,26 @@
-import React, { useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Camera,
   CheckCircle2,
   FileSearch,
   FlaskConical,
+  Flashlight,
+  FlashlightOff,
   ImageUp,
   Info,
   Loader2,
   RotateCcw,
   ShieldAlert,
   ShieldCheck,
+  Sparkles,
   Stethoscope,
+  StopCircle,
+  ZoomIn,
 } from 'lucide-react';
 import type { LabAnalysisResult, LabResultStatus } from '../types.ts';
 import { analyzeLabReportClient } from '../utils/clientGemini.ts';
+import { captureZoomedVideoFrame } from '../utils/imageEnhancer.ts';
 import { fetchApiJson, StaticHostUnavailableError } from '../utils/safeApiFetch.ts';
 
 interface LabReaderViewProps {
@@ -87,25 +93,48 @@ function getStatusBadge(status: LabResultStatus, labelAr: string) {
 export const LabReaderView: React.FC<LabReaderViewProps> = ({ onBeforeScan, onOpenRadarLabs }) => {
   const cameraInputRef = useRef<HTMLInputElement | null>(null);
   const galleryInputRef = useRef<HTMLInputElement | null>(null);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const activeTrackRef = useRef<MediaStreamTrack | null>(null);
+
+  const [cameraActive, setCameraActive] = useState(false);
+  const [cameraError, setCameraError] = useState<string | null>(null);
+  const [cameraZoom, setCameraZoom] = useState(1);
+  const [hwZoomSupported, setHwZoomSupported] = useState(false);
+  const [torchSupported, setTorchSupported] = useState(false);
+  const [torchOn, setTorchOn] = useState(false);
 
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<LabAnalysisResult | null>(null);
 
-  const processLabFile = async (file: File) => {
-    if (onBeforeScan && !onBeforeScan()) {
-      return;
+  const stopCamera = useCallback(() => {
+    if (videoRef.current && videoRef.current.srcObject) {
+      const stream = videoRef.current.srcObject as MediaStream;
+      stream.getTracks().forEach((t) => t.stop());
+      videoRef.current.srcObject = null;
     }
+    activeTrackRef.current = null;
+    setCameraActive(false);
+    setTorchOn(false);
+    setTorchSupported(false);
+    setHwZoomSupported(false);
+    setCameraZoom(1);
+  }, []);
 
+  useEffect(() => {
+    return () => {
+      stopCamera();
+    };
+  }, [stopCamera]);
+
+  const analyzeDataUrl = async (dataUrl: string, mimeType: string) => {
     setError(null);
     setResult(null);
     setAnalyzing(true);
+    setPreviewUrl(dataUrl);
 
     try {
-      const { dataUrl, mimeType } = await prepareLabImageDataUrl(file);
-      setPreviewUrl(dataUrl);
-
       let analysis: LabAnalysisResult;
       try {
         analysis = await fetchApiJson<LabAnalysisResult>('/api/ai/analyze-lab', {
@@ -133,6 +162,103 @@ export const LabReaderView: React.FC<LabReaderViewProps> = ({ onBeforeScan, onOp
     }
   };
 
+  const processLabFile = async (file: File) => {
+    if (onBeforeScan && !onBeforeScan()) {
+      return;
+    }
+    stopCamera();
+    try {
+      const { dataUrl, mimeType } = await prepareLabImageDataUrl(file);
+      await analyzeDataUrl(dataUrl, mimeType);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'تعذر قراءة ملف الصورة.');
+    }
+  };
+
+  const startLiveCamera = async () => {
+    setCameraError(null);
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      cameraInputRef.current?.click();
+      return;
+    }
+    if (onBeforeScan && !onBeforeScan()) return;
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: {
+          facingMode: { ideal: 'environment' },
+          width: { ideal: 1080 },
+          height: { ideal: 1440 },
+        },
+        audio: false,
+      });
+
+      setCameraActive(true);
+      setCameraZoom(1);
+      setTorchOn(false);
+
+      const videoEl = videoRef.current;
+      if (videoEl) {
+        videoEl.srcObject = stream;
+        await videoEl.play().catch(() => undefined);
+      }
+
+      const track = stream.getVideoTracks()[0] || null;
+      activeTrackRef.current = track;
+      if (track && typeof track.getCapabilities === 'function') {
+        const caps = track.getCapabilities() as MediaTrackCapabilities & {
+          zoom?: { min: number; max: number };
+          torch?: boolean;
+        };
+        setTorchSupported(Boolean(caps.torch));
+        setHwZoomSupported(Boolean(caps.zoom && caps.zoom.max > 1));
+      }
+    } catch {
+      setCameraActive(false);
+      setCameraError('تعذر تشغيل البث المباشر للكاميرا؛ يمكنك فتح كاميرا الهاتف أو اختيار صورة من المعرض.');
+    }
+  };
+
+  const handleZoomChange = (nextZoom: number) => {
+    setCameraZoom(nextZoom);
+    const track = activeTrackRef.current;
+    if (track && hwZoomSupported && typeof track.getCapabilities === 'function') {
+      const caps = track.getCapabilities() as MediaTrackCapabilities & {
+        zoom?: { min: number; max: number };
+      };
+      if (caps.zoom) {
+        const mapped = Math.min(caps.zoom.max, Math.max(caps.zoom.min, nextZoom));
+        void track
+          .applyConstraints({ advanced: [{ zoom: mapped } as MediaTrackConstraintSet] })
+          .catch(() => undefined);
+      }
+    }
+  };
+
+  const toggleTorch = async () => {
+    const track = activeTrackRef.current;
+    if (!track || !torchSupported) return;
+    const next = !torchOn;
+    try {
+      await track.applyConstraints({
+        advanced: [{ torch: next } as MediaTrackConstraintSet],
+      });
+      setTorchOn(next);
+    } catch {
+      setTorchSupported(false);
+    }
+  };
+
+  const captureFromLiveCamera = () => {
+    const video = videoRef.current;
+    if (!video || video.readyState < 2) return;
+    const cssScale = hwZoomSupported ? 1 : cameraZoom;
+    const dataUrl = captureZoomedVideoFrame(video, cssScale);
+    if (!dataUrl) return;
+    stopCamera();
+    void analyzeDataUrl(dataUrl, 'image/jpeg');
+  };
+
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
@@ -141,9 +267,11 @@ export const LabReaderView: React.FC<LabReaderViewProps> = ({ onBeforeScan, onOp
   };
 
   const resetLabScan = () => {
+    stopCamera();
     setPreviewUrl(null);
     setResult(null);
     setError(null);
+    setCameraError(null);
   };
 
   return (
@@ -160,7 +288,7 @@ export const LabReaderView: React.FC<LabReaderViewProps> = ({ onBeforeScan, onOp
               قراءة وشرح أوراق التحاليل الطبية
             </h1>
             <p className="mt-1 max-w-2xl text-xs leading-relaxed text-emerald-50/90 sm:text-sm">
-              صوّر ورقة التحليل أو ارفعها من الاستوديو لاستخراج كل تحليل ومقارنة نتيجتك بالمعدل الطبيعي المطبوع بالورقة مع شرح مبسط لوظيفة كل عنصر في الجسم.
+              صوّر ورقة التحليل بالكاميرا الطولية أو ارفعها من الاستوديو لاستخراج كل تحليل ومقارنة نتيجتك بالمعدل الطبيعي المطبوع بالورقة مع شرح مبسط لوظيفة كل عنصر في الجسم.
             </p>
           </div>
 
@@ -193,7 +321,7 @@ export const LabReaderView: React.FC<LabReaderViewProps> = ({ onBeforeScan, onOp
         </div>
       </section>
 
-      {/* Upload / Camera Capture Zone */}
+      {/* Upload / Portrait Camera Capture Zone */}
       <section className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs sm:p-6 dark:border-slate-800 dark:bg-slate-900">
         <input
           ref={cameraInputRef}
@@ -219,19 +347,125 @@ export const LabReaderView: React.FC<LabReaderViewProps> = ({ onBeforeScan, onOp
             التقط صورة ورقة التحاليل أو اخترها من جهازك
           </h2>
           <p className="mt-1 max-w-lg text-xs text-slate-500 dark:text-slate-400">
-            للحصول على أدق قراءة، التقط الصورة في إضاءة جيدة وبشكل عمودي يظهر فيه اسم التحليل والنتيجة والمعدل الطبيعي المطبوع.
+            كاميرا تصوير طولية مثالية لصفحات التحاليل؛ وجّه الهاتف عمودياً في إضاءة جيدة ليظهر اسم التحليل والنتيجة والمعدل الطبيعي بوضوح.
           </p>
 
+          {/* Portrait Live Camera Viewport */}
+          <div
+            className={
+              cameraActive
+                ? 'relative mx-auto mt-5 flex aspect-[3/4] min-h-[60vh] w-full max-w-[440px] items-center justify-center overflow-hidden rounded-3xl border border-teal-500/40 bg-slate-950 shadow-xl'
+                : 'hidden'
+            }
+          >
+            <video
+              ref={videoRef}
+              playsInline
+              muted
+              autoPlay
+              style={!hwZoomSupported && cameraZoom > 1 ? { transform: `scale(${cameraZoom})` } : undefined}
+              className="h-full w-full origin-center object-cover transition-transform duration-150"
+            />
+            {cameraActive && (
+              <>
+                <div className="pointer-events-none absolute inset-5 rounded-2xl border-2 border-dashed border-emerald-400/70" />
+
+                {/* Top Overlay Controls: Torch + Zoom Badge */}
+                <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2">
+                  {torchSupported ? (
+                    <button
+                      type="button"
+                      onClick={toggleTorch}
+                      aria-label={torchOn ? 'إطفاء الفلاش' : 'تشغيل الفلاش'}
+                      className={`inline-flex min-h-[40px] items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-extrabold shadow-md backdrop-blur-sm transition-colors ${
+                        torchOn
+                          ? 'bg-amber-400 text-slate-950'
+                          : 'bg-slate-900/75 text-white hover:bg-slate-900'
+                      }`}
+                    >
+                      {torchOn ? <Flashlight className="h-4 w-4" /> : <FlashlightOff className="h-4 w-4" />}
+                      <span>{torchOn ? 'الفلاش يعمل' : 'تشغيل الفلاش'}</span>
+                    </button>
+                  ) : (
+                    <span className="rounded-xl bg-slate-900/70 px-3 py-1.5 text-[11px] font-bold text-emerald-100 backdrop-blur-sm">
+                      وضع التصوير الطولي
+                    </span>
+                  )}
+
+                  <span className="font-mono-num rounded-xl bg-slate-900/80 px-2.5 py-1 text-xs font-extrabold text-emerald-300 backdrop-blur-sm" dir="ltr">
+                    {cameraZoom.toFixed(1)}x
+                  </span>
+                </div>
+
+                {/* Bottom Zoom Slider Overlay */}
+                <div className="absolute bottom-3 left-3 right-3 rounded-2xl bg-slate-950/75 px-3.5 py-2.5 backdrop-blur-md">
+                  <div className="flex items-center gap-2.5 text-white">
+                    <ZoomIn className="h-4 w-4 shrink-0 text-emerald-300" />
+                    <input
+                      type="range"
+                      min={1}
+                      max={3}
+                      step={0.1}
+                      value={cameraZoom}
+                      onChange={(e) => handleZoomChange(Number(e.target.value))}
+                      aria-label="تكبير الكاميرا"
+                      className="h-2 w-full cursor-pointer accent-emerald-400"
+                    />
+                    <span className="font-mono-num text-[11px] font-bold text-emerald-200" dir="ltr">
+                      3.0x
+                    </span>
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+
+          {cameraError && (
+            <div className="mt-4 flex w-full max-w-lg flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-right text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/40 dark:text-amber-200">
+              <span>{cameraError}</span>
+              <button
+                type="button"
+                onClick={() => cameraInputRef.current?.click()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-[11px] font-bold text-white hover:bg-amber-700"
+              >
+                <Camera className="h-3.5 w-3.5" />
+                <span>فتح كاميرا الهاتف</span>
+              </button>
+            </div>
+          )}
+
           <div className="mt-5 flex w-full max-w-lg flex-col gap-3 sm:flex-row">
-            <button
-              type="button"
-              disabled={analyzing}
-              onClick={() => cameraInputRef.current?.click()}
-              className="btn-3d-emerald inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-2xl px-5 py-3 text-xs font-extrabold disabled:opacity-60 sm:text-sm"
-            >
-              <Camera className="h-4 w-4 shrink-0" />
-              <span>تصوير ورقة التحليل بالكاميرا</span>
-            </button>
+            {!cameraActive ? (
+              <button
+                type="button"
+                disabled={analyzing}
+                onClick={startLiveCamera}
+                className="btn-3d-emerald inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-2xl px-5 py-3 text-xs font-extrabold disabled:opacity-60 sm:text-sm"
+              >
+                <Camera className="h-4 w-4 shrink-0" />
+                <span>تصوير ورقة التحليل بالكاميرا</span>
+              </button>
+            ) : (
+              <div className="flex flex-1 gap-2">
+                <button
+                  type="button"
+                  disabled={analyzing}
+                  onClick={captureFromLiveCamera}
+                  className="btn-3d-emerald inline-flex min-h-[48px] flex-1 items-center justify-center gap-2 rounded-2xl px-4 py-3 text-xs font-extrabold disabled:opacity-60 sm:text-sm"
+                >
+                  <Sparkles className="h-4 w-4 shrink-0" />
+                  <span>التقاط وتحليل الورقة</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={stopCamera}
+                  className="btn-3d-glass inline-flex min-h-[48px] items-center justify-center gap-1.5 rounded-2xl px-4 text-xs font-extrabold"
+                >
+                  <StopCircle className="h-4 w-4 text-rose-600" />
+                  <span>إيقاف</span>
+                </button>
+              </div>
+            )}
 
             <button
               type="button"
@@ -246,7 +480,7 @@ export const LabReaderView: React.FC<LabReaderViewProps> = ({ onBeforeScan, onOp
         </div>
 
         {/* Preview + Analyzing State */}
-        {previewUrl && (
+        {previewUrl && !cameraActive && (
           <div className="mt-6 border-t border-slate-100 pt-5 dark:border-slate-800">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-bold text-slate-600 dark:text-slate-300">معاينة ورقة التحليل المرفقة</span>
@@ -260,11 +494,11 @@ export const LabReaderView: React.FC<LabReaderViewProps> = ({ onBeforeScan, onOp
                 <span>فحص ورقة أخرى</span>
               </button>
             </div>
-            <div className="mt-3 flex justify-center overflow-hidden rounded-xl border border-slate-200 bg-slate-50 p-2 dark:border-slate-800 dark:bg-slate-950">
+            <div className="mx-auto mt-3 flex aspect-[3/4] max-h-[62vh] w-full max-w-[420px] justify-center overflow-hidden rounded-2xl border border-slate-200 bg-slate-50 p-2 dark:border-slate-800 dark:bg-slate-950">
               <img
                 src={previewUrl}
                 alt="صورة ورقة التحليل الطبي"
-                className="max-h-72 rounded-lg object-contain"
+                className="h-full w-full rounded-xl object-contain"
               />
             </div>
           </div>
