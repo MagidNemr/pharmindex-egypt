@@ -106,12 +106,21 @@ function getDosageBadgeStyle(form: string): string {
 }
 
 function normalizeClientFuzzyText(input: string): string {
-  return (input || '')
+  const preNormalized = (input || '')
     .toLowerCase()
-    .replace(/[\u064B-\u065F\u0670]/g, '')
-    .replace(/[أإآ]/g, 'ا')
-    .replace(/ى/g, 'ي')
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+    .replace(/[أإآٱ]/g, 'ا')
+    .replace(/[ىئ]/g, 'ي')
     .replace(/ة/g, 'ه')
+    .replace(/ؤ/g, 'و')
+    .replace(
+      /(^|[\s\d/.,+\-])(?:ملليجرام|مليجرام|مللي\s+جرام|ملي\s+جرام|مللي|ملي|ملجم|مجم)(?=$|[\s\d/.,+\-])/gi,
+      '$1 mg '
+    )
+    .replace(/(^|[\s\d/.,+\-])(?:جرام|جم)(?=$|[\s\d/.,+\-])/gi, '$1 g ')
+    .replace(/(\d)\s*(mg|g)(?=$|[\s\d/.,+\-])/gi, '$1 $2');
+
+  return preNormalized
     .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -137,25 +146,46 @@ function computeClientLevenshteinSimilarity(a: string, b: string): number {
   return maxLen === 0 ? 1 : (maxLen - prev[lenB]) / maxLen;
 }
 
+const CLIENT_UNIT_OR_NUMBER_RE = /^(?:\d+|mg|g)$/;
+
 function scoreClientDidYouMean(drug: Drug, rawQuery: string): number {
   const normQ = normalizeClientFuzzyText(rawQuery);
   if (normQ.length < 2) return 0;
   const qTokens = normQ.split(' ').filter((t) => t.length >= 2);
+  const strengthNorm = normalizeClientFuzzyText(drug.strength || '');
   const fields = [
     normalizeClientFuzzyText(drug.trade_name_ar),
     normalizeClientFuzzyText(drug.trade_name_en),
     normalizeClientFuzzyText(drug.active_ingredient),
     normalizeClientFuzzyText(drug.scientific_name),
+    strengthNorm ? `${normalizeClientFuzzyText(drug.trade_name_ar)} ${strengthNorm}`.trim() : '',
+    strengthNorm ? `${normalizeClientFuzzyText(drug.trade_name_en)} ${strengthNorm}`.trim() : '',
   ].filter(Boolean);
 
   let best = 0;
   for (const f of fields) {
     best = Math.max(best, computeClientLevenshteinSimilarity(normQ, f));
-    for (const fw of f.split(' ').filter((w) => w.length >= 2)) {
-      best = Math.max(best, computeClientLevenshteinSimilarity(normQ, fw));
-      for (const qt of qTokens) {
-        best = Math.max(best, computeClientLevenshteinSimilarity(qt, fw));
+    const fieldWords = f.split(' ').filter((w) => w.length >= 2);
+    if (qTokens.length <= 1) {
+      if (!CLIENT_UNIT_OR_NUMBER_RE.test(normQ)) {
+        for (const fw of fieldWords) {
+          if (CLIENT_UNIT_OR_NUMBER_RE.test(fw)) continue;
+          best = Math.max(best, computeClientLevenshteinSimilarity(normQ, fw));
+        }
       }
+    } else if (fieldWords.length > 0) {
+      let minTokenScore = 1;
+      let sumTokenScore = 0;
+      for (const qt of qTokens) {
+        let bestForToken = 0;
+        for (const fw of fieldWords) {
+          bestForToken = Math.max(bestForToken, computeClientLevenshteinSimilarity(qt, fw));
+        }
+        if (bestForToken < minTokenScore) minTokenScore = bestForToken;
+        sumTokenScore += bestForToken;
+      }
+      const avgTokenScore = sumTokenScore / qTokens.length;
+      best = Math.max(best, Math.min(avgTokenScore, minTokenScore + 0.12));
     }
   }
   return best;
@@ -339,7 +369,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
   const qualifiedDidYouMeanDrugs = useMemo(() => {
     const q = searchQuery.trim();
     if (q.length < 2) return [];
-    return didYouMeanDrugs.filter((d) => scoreClientDidYouMean(d, q) >= 0.65);
+    return didYouMeanDrugs.filter((d) => scoreClientDidYouMean(d, q) >= 0.75);
   }, [didYouMeanDrugs, searchQuery]);
   const totalCount = displayedLocalDrugs.length + globalDrugs.length + (aiFallbackDrug ? 1 : 0);
 
@@ -824,33 +854,31 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
           </section>
         )}
 
-      {/* Smart Fuzzy Search / Did You Mean Suggestion Banner (>= 0.65 similarity only) */}
+      {/* Smart Fuzzy Search / Did You Mean Suggestion Banner (>= 0.75 similarity only) */}
       {hasActiveFilters && qualifiedDidYouMeanDrugs.length > 0 && (
         <section
           aria-label="التصحيح التلقائي الذكي"
-          className="rounded-2xl border border-amber-300 bg-amber-50/90 p-5 shadow-xs dark:border-amber-800 dark:bg-amber-950/40"
+          className="rounded-2xl border border-amber-300 bg-amber-50/90 p-4 shadow-xs dark:border-amber-800 dark:bg-amber-950/40"
         >
           <div className="flex flex-wrap items-center justify-between gap-2.5">
-            <div className="space-y-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <p className="font-display text-base font-extrabold text-amber-950 dark:text-amber-200">
-                  هل تقصد:
-                </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="font-display text-sm font-extrabold text-amber-950 dark:text-amber-200">
+                هل تقصد:
+              </p>
+              {qualifiedDidYouMeanDrugs.map((item) => (
                 <button
+                  key={item.id}
                   type="button"
-                  onClick={() => onSearchChange(qualifiedDidYouMeanDrugs[0].trade_name_ar)}
+                  onClick={() => onSearchChange(item.trade_name_ar)}
                   className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-teal-300 bg-white px-3.5 py-1 font-display text-sm font-extrabold text-teal-800 shadow-xs transition-transform active:scale-95 hover:bg-teal-50 dark:border-teal-700 dark:bg-slate-900 dark:text-teal-300"
                 >
-                  <span>{qualifiedDidYouMeanDrugs[0].trade_name_ar}</span>
+                  <span>{item.trade_name_ar}</span>
                   <span className="font-mono-num text-xs opacity-75" dir="ltr">
-                    ({qualifiedDidYouMeanDrugs[0].trade_name_en})
+                    ({item.trade_name_en})
                   </span>
                 </button>
-                <span className="font-display text-base font-extrabold text-amber-950 dark:text-amber-200">؟</span>
-              </div>
-              <p className="text-xs text-amber-800 dark:text-amber-300">
-                لم نجد تطابقاً حرفياً لـ «{searchQuery}» — اضغط على الاسم الصحيح أعلاه أو تصفح أقرب {qualifiedDidYouMeanDrugs.length} أدوية مشابهة فوراً:
-              </p>
+              ))}
+              <span className="font-display text-sm font-extrabold text-amber-950 dark:text-amber-200">؟</span>
             </div>
             {globalDrugs.length === 0 && !aiFallbackDrug && (
               <button
@@ -862,66 +890,6 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                 تحليل الاسم بالذكاء الاصطناعي
               </button>
             )}
-          </div>
-
-          <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
-            {qualifiedDidYouMeanDrugs.map((item) => (
-              <div
-                key={item.id}
-                className="flex flex-col justify-between gap-2.5 rounded-xl border border-amber-200 bg-white p-3.5 text-right transition-colors hover:border-teal-600 dark:border-amber-900/70 dark:bg-slate-900"
-              >
-                <button
-                  type="button"
-                  onClick={() => onSelectDrug(item.id)}
-                  className="min-w-0 text-right focus:outline-none"
-                >
-                  <p className="truncate font-display text-sm font-bold text-slate-900 dark:text-white">
-                    {item.trade_name_ar}
-                  </p>
-                  <p className="truncate font-mono-num text-[11px] text-slate-500" dir="ltr">
-                    {item.trade_name_en}
-                  </p>
-                  <p className="mt-0.5 truncate text-[11px] text-slate-500 dark:text-slate-400">
-                    {item.active_ingredient}
-                  </p>
-                </button>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => openLeafletModal(toLeafletTarget(item), false)}
-                    className="inline-flex h-8 flex-1 items-center justify-center gap-1 rounded-lg bg-gradient-to-l from-teal-700 via-emerald-700 to-teal-600 px-2.5 text-[11px] font-bold text-white whitespace-nowrap"
-                  >
-                    <BookOpen className="h-3.5 w-3.5 shrink-0" />
-                    <span>قراءة النشرة الداخلية الكاملة</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => openLeafletModal(toLeafletTarget(item), true)}
-                    className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 text-[11px] font-bold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 whitespace-nowrap"
-                  >
-                    <Printer className="h-3.5 w-3.5 shrink-0" />
-                    <span>طباعة النشرة</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleDownloadPdfForTarget(toLeafletTarget(item), `did-${item.id}`)}
-                    disabled={downloadingPdfKey === `did-${item.id}`}
-                    className="inline-flex h-8 items-center justify-center gap-1 rounded-lg border border-teal-300 bg-teal-50 px-2.5 text-[11px] font-bold text-teal-900 dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-200 whitespace-nowrap disabled:opacity-60"
-                  >
-                    {downloadingPdfKey === `did-${item.id}` ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
-                    ) : (
-                      <FileDown className="h-3.5 w-3.5 shrink-0" />
-                    )}
-                    <span>حفظ النشرة PDF</span>
-                  </button>
-                </div>
-                <div className="inline-flex items-center gap-1 text-[10px] font-semibold text-teal-800 dark:text-teal-300">
-                  <ShieldCheck className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
-                  <span>راجع السعر الرسمي على العبوة أو في الصيدلية</span>
-                </div>
-              </div>
-            ))}
           </div>
         </section>
       )}
@@ -1007,21 +975,17 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
               ))}
             </div>
           ) : totalCount === 0 && qualifiedDidYouMeanDrugs.length === 0 ? (
-            <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center dark:border-slate-800 dark:bg-slate-900">
-              <Pill className="mx-auto h-10 w-10 text-slate-300 dark:text-slate-600" />
-              <h2 className="font-display mt-3 text-lg font-bold text-slate-900 dark:text-white">
-                {showFavoritesOnly
-                  ? 'قائمة «أدويتي» فارغة حالياً'
-                  : searchQuery.trim()
-                  ? `لم يُعثر على «${searchQuery.trim()}» في القائمة المحلية`
-                  : 'لم يُعثر على نتائج مطابقة في القائمة المحلية'}
+            <div className="rounded-2xl border border-slate-200 bg-white p-8 text-center dark:border-slate-800 dark:bg-slate-900">
+              <Pill className="mx-auto h-9 w-9 text-slate-300 dark:text-slate-600" />
+              <h2 className="font-display mt-3 text-base font-bold text-slate-900 sm:text-lg dark:text-white">
+                {showFavoritesOnly ? 'قائمة «أدويتي» فارغة حالياً' : 'غير موجود في القائمة المحلية'}
               </h2>
-              <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
-                {showFavoritesOnly
-                  ? 'اضغط على أيقونة القلب ❤️ في بطاقة أي دواء لحفظه هنا وضبط منبه مواعيد الجرعات له.'
-                  : 'لم نعرض أدوية غير متطابقة حفاظاً على الدقة؛ يمكنك تحليل الاسم بالذكاء الاصطناعي أو مسح عبوة الدواء بالكاميرا.'}
-              </p>
-              <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+              {showFavoritesOnly && (
+                <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
+                  اضغط على أيقونة القلب ❤️ في بطاقة أي دواء لحفظه هنا وضبط منبه مواعيد الجرعات له.
+                </p>
+              )}
+              <div className="mt-4 flex flex-wrap items-center justify-center gap-3">
                 {!showFavoritesOnly && searchQuery.trim().length >= 2 && (
                   <button
                     type="button"
@@ -1034,7 +998,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                     ) : (
                       <Sparkles className="h-4 w-4" />
                     )}
-                    <span>{globalSearching ? 'جاري التحليل والبحث...' : 'تحليل الاسم بالذكاء الاصطناعي'}</span>
+                    <span>{globalSearching ? 'جاري الاستعلام...' : 'المستشار الدوائي الذكي'}</span>
                   </button>
                 )}
                 {hasActiveFilters && (
@@ -1046,13 +1010,6 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                     إعادة ضبط البحث
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={onOpenScanner}
-                  className="rounded-xl bg-teal-700 px-4 py-2.5 text-xs font-semibold text-white hover:bg-teal-800"
-                >
-                  بحث بالكاميرا والباركود
-                </button>
               </div>
             </div>
           ) : (
@@ -1394,6 +1351,11 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
           {/* Tier 3: AI Advisor Fallback Card */}
           {aiFallbackDrug && (
             <div className="space-y-4">
+              {displayedLocalDrugs.length === 0 && globalDrugs.length === 0 && !showFavoritesOnly && (
+                <p className="text-xs font-bold text-slate-500 dark:text-slate-400">
+                  غير موجود في القائمة المحلية
+                </p>
+              )}
               <div className="flex items-center gap-2">
                 <Sparkles className="h-5 w-5 text-amber-600 dark:text-amber-400" />
                 <h2 className="font-display text-base font-bold text-slate-900 dark:text-white">
