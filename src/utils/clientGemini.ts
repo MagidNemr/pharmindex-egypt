@@ -10,9 +10,17 @@ import type {
   PrescriptionExtractedMed,
 } from '../types.ts';
 
+declare const process: {
+  env: {
+    GEMINI_API_KEY?: string;
+    API_KEY?: string;
+  };
+};
+
 const GEMINI_MODEL = 'gemini-2.5-flash';
 const RETRY_DELAY_MS = 1200;
 const KEY_COOLDOWN_MS = 60_000;
+export const TECHNICAL_ERROR_MARKER = '\nالسبب التقني: ';
 
 const clientPool = new Map<string, GoogleGenAI>();
 const exhaustedKeyCooldowns = new Map<string, number>();
@@ -20,8 +28,21 @@ const inFlightRequests = new Map<string, Promise<unknown>>();
 const lookupSessionCache = new Map<string, { value: HybridDrugRecord | null; expiresAt: number }>();
 let activeKeyIndex = 0;
 
+function readRawGeminiKeyEnv(): string {
+  const primary =
+    import.meta.env.VITE_GEMINI_API_KEY || process.env.GEMINI_API_KEY || process.env.API_KEY || '';
+  if (primary && primary.trim() && primary.trim() !== 'MY_GEMINI_API_KEY') {
+    return primary;
+  }
+  const fallback = process.env.GEMINI_API_KEY || process.env.API_KEY || '';
+  if (fallback && fallback.trim() && fallback.trim() !== 'MY_GEMINI_API_KEY') {
+    return fallback;
+  }
+  return '';
+}
+
 function parseClientGeminiKeys(): string[] {
-  const raw = import.meta.env.VITE_GEMINI_API_KEY || '';
+  const raw = readRawGeminiKeyEnv();
   if (!raw) return [];
   const seen = new Set<string>();
   const keys: string[] = [];
@@ -38,7 +59,7 @@ function getClientGeminiKeysOrThrow(): string[] {
   const keys = parseClientGeminiKeys();
   if (keys.length === 0) {
     throw new Error(
-      'لم يتم ضبط متغير البيئة VITE_GEMINI_API_KEY في إعدادات الاستضافة. أضفه في Environment Variables ثم أعد النشر لتشغيل الذكاء الاصطناعي مباشرة.'
+      `لم يتم ضبط مفتاح Gemini API في إعدادات الاستضافة.${TECHNICAL_ERROR_MARKER}Missing VITE_GEMINI_API_KEY / GEMINI_API_KEY / API_KEY`
     );
   }
   return keys;
@@ -86,6 +107,68 @@ function dedupeInFlight<T>(key: string, executor: () => Promise<T>): Promise<T> 
   return promise;
 }
 
+function sanitizeKeyTokens(text: string): string {
+  return text.replace(/AIza[0-9A-Za-z_-]{20,}/g, 'AIza***');
+}
+
+function tryParseJsonErrorSummary(text: string): string | null {
+  const trimmed = text.trim();
+  const braceStart = trimmed.indexOf('{');
+  if (braceStart === -1) return null;
+  try {
+    const parsed = JSON.parse(trimmed.slice(braceStart)) as {
+      error?: { code?: number | string; status?: string; message?: string };
+      message?: string;
+      status?: string;
+      code?: number | string;
+    };
+    const errObj = parsed.error || parsed;
+    const prefix = [errObj.code, errObj.status].filter(Boolean).join(' ');
+    const body = typeof errObj.message === 'string' ? errObj.message.trim() : '';
+    if (body) {
+      return prefix ? `[${prefix}] ${body}` : body;
+    }
+  } catch {
+    // Not a JSON payload
+  }
+  return null;
+}
+
+export function extractTechnicalErrorDetail(err: unknown): string {
+  if (!err) return '';
+  let raw = '';
+  if (typeof err === 'string') {
+    raw = err;
+  } else if (err instanceof Error) {
+    raw = err.message || err.name || '';
+  } else if (typeof err === 'object') {
+    const record = err as Record<string, unknown>;
+    if (typeof record.message === 'string' && record.message.trim()) {
+      raw = record.message;
+    } else {
+      try {
+        raw = JSON.stringify(err);
+      } catch {
+        raw = String(err);
+      }
+    }
+  } else {
+    raw = String(err);
+  }
+
+  raw = raw.trim();
+  if (!raw) return '';
+
+  const markerIdx = raw.indexOf(TECHNICAL_ERROR_MARKER);
+  if (markerIdx !== -1) {
+    return raw.slice(markerIdx + TECHNICAL_ERROR_MARKER.length).trim();
+  }
+
+  const parsedJson = tryParseJsonErrorSummary(raw);
+  const normalized = sanitizeKeyTokens((parsedJson || raw).replace(/\s+/g, ' ').trim());
+  return normalized.length > 320 ? `${normalized.slice(0, 317)}...` : normalized;
+}
+
 function extractRawErrorText(err: unknown): string {
   if (!err) return '';
   if (err instanceof Error) return `${err.name} ${err.message}`;
@@ -114,6 +197,7 @@ function isQuotaOrKeyRotationError(err: unknown): boolean {
     msg.includes('try again') ||
     msg.includes('api_key_invalid') ||
     msg.includes('invalid api key') ||
+    msg.includes('api key not valid') ||
     msg.includes('api key expired') ||
     msg.includes('permission_denied') ||
     msg.includes('403') ||
@@ -131,6 +215,7 @@ function isQuotaExhaustedOnly(err: unknown): boolean {
     msg.includes('too many requests') ||
     msg.includes('api_key_invalid') ||
     msg.includes('invalid api key') ||
+    msg.includes('api key not valid') ||
     msg.includes('api key expired') ||
     msg.includes('permission_denied') ||
     msg.includes('403') ||
@@ -138,24 +223,79 @@ function isQuotaExhaustedOnly(err: unknown): boolean {
   );
 }
 
-export function toArabicGeminiError(err: unknown): string {
+function getArabicSummaryForError(err: unknown): string {
   const msg = extractRawErrorText(err).toLowerCase();
-  if (msg.includes('vite_gemini_api_key')) {
-    return err instanceof Error ? err.message : 'مفتاح الذكاء الاصطناعي غير مضبوط.';
+  if (msg.includes('vite_gemini_api_key') || msg.includes('gemini_api_key')) {
+    return 'لم يتم ضبط مفتاح Gemini API في إعدادات الاستضافة.';
   }
-  if (msg.includes('api_key_invalid') || msg.includes('permission_denied') || msg.includes('403') || msg.includes('401')) {
-    return 'تعذر التحقق من صلاحية خدمة التحليل الذكي حالياً. يرجى المحاولة مجدداً أو التواصل مع الدعم.';
+  if (
+    msg.includes('api_key_invalid') ||
+    msg.includes('invalid api key') ||
+    msg.includes('api key not valid') ||
+    msg.includes('api key expired') ||
+    msg.includes('permission_denied') ||
+    msg.includes('403') ||
+    msg.includes('401')
+  ) {
+    return 'تعذر التحقق من صلاحية مفتاح Gemini API حالياً.';
   }
   if (msg.includes('429') || msg.includes('resource_exhausted') || msg.includes('quota') || msg.includes('rate limit')) {
-    return 'تشهد خدمة الذكاء الاصطناعي ضغطاً مرتفعاً في الطلبات حالياً. انتظر لحظات ثم أعد المحاولة.';
+    return 'تم تجاوز حصة الطلبات المتاحة أو تشهد الخدمة ضغطاً مرتفعاً حالياً.';
   }
   if (msg.includes('503') || msg.includes('unavailable') || msg.includes('high demand') || msg.includes('overloaded')) {
-    return 'خوادم الذكاء الاصطناعي مزدحمة مؤقتاً في الوقت الحالي. تمت إعادة المحاولة تلقائياً، يرجى التجربة مجدداً بعد قليل.';
+    return 'خوادم الذكاء الاصطناعي مزدحمة مؤقتاً في الوقت الحالي. يرجى المحاولة بعد قليل.';
+  }
+  if (msg.includes('404') || msg.includes('not_found') || msg.includes('model')) {
+    return 'تعذر الوصول إلى نموذج الذكاء الاصطناعي المطلوب حالياً.';
   }
   if (msg.includes('failed to fetch') || msg.includes('network') || msg.includes('timeout')) {
     return 'تعذر الاتصال بخدمة الذكاء الاصطناعي؛ يرجى التأكد من استقرار الإنترنت ثم المحاولة مرة أخرى.';
   }
   return 'تعذر إتمام طلب الذكاء الاصطناعي حالياً. يرجى المحاولة مرة أخرى بعد لحظات.';
+}
+
+export function toArabicGeminiError(err: unknown): string {
+  const rawMessage = err instanceof Error ? err.message : '';
+  if (rawMessage.includes(TECHNICAL_ERROR_MARKER)) {
+    return rawMessage;
+  }
+  const summary = getArabicSummaryForError(err);
+  const technicalDetail = extractTechnicalErrorDetail(err);
+  if (technicalDetail && technicalDetail !== summary) {
+    return `${summary}${TECHNICAL_ERROR_MARKER}${technicalDetail}`;
+  }
+  return summary;
+}
+
+export function splitGeminiErrorMessage(input: unknown): {
+  summary: string;
+  technicalDetail: string | null;
+} {
+  const rawText = typeof input === 'string' ? input.trim() : extractTechnicalErrorDetail(input);
+  if (!rawText) {
+    return { summary: 'حدث خطأ غير متوقع.', technicalDetail: null };
+  }
+  const markerIdx = rawText.indexOf(TECHNICAL_ERROR_MARKER);
+  if (markerIdx !== -1) {
+    const summary = rawText.slice(0, markerIdx).trim();
+    const technicalDetail = rawText.slice(markerIdx + TECHNICAL_ERROR_MARKER.length).trim() || null;
+    return { summary: summary || 'تعذر إتمام الطلب حالياً.', technicalDetail };
+  }
+
+  // If the server returned a raw English/JSON error string directly, derive both Arabic summary and technical detail
+  const looksLikeRawApiError =
+    /^(?:\{|\[|\d{3}\b)/.test(rawText) ||
+    /(api[_\s]?key|quota|resource_exhausted|permission_denied|not_found|failed to fetch|gemini|invalid_argument|rate limit|unavailable|overloaded)/i.test(
+      rawText
+    );
+  if (looksLikeRawApiError) {
+    return {
+      summary: getArabicSummaryForError(rawText),
+      technicalDetail: extractTechnicalErrorDetail(rawText) || rawText,
+    };
+  }
+
+  return { summary: rawText, technicalDetail: null };
 }
 
 type GenerateContentRequestBody = Omit<Parameters<GoogleGenAI['models']['generateContent']>[0], 'model'>;
