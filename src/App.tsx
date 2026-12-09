@@ -29,6 +29,7 @@ import { AdvisorView } from './components/AdvisorView.tsx';
 import { CatalogView } from './components/CatalogView.tsx';
 import { CookieConsentBanner } from './components/CookieConsentBanner.tsx';
 import { DrugDetailView } from './components/DrugDetailView.tsx';
+import { FamilyMedsView } from './components/FamilyMedsView.tsx';
 import { LabReaderView } from './components/LabReaderView.tsx';
 import { MedicalRadarView } from './components/MedicalRadarView.tsx';
 import { Navbar, type AppRoute } from './components/Navbar.tsx';
@@ -713,6 +714,13 @@ export default function App() {
           <LabReaderView
             onBeforeScan={consumeTrialOperation}
             onOpenRadarLabs={() => handleNavigate('radar')}
+          />
+        )}
+
+        {route === 'family-meds' && (
+          <FamilyMedsView
+            catalogDrugs={allCatalogDrugs.length > 0 ? allCatalogDrugs : drugs}
+            onBeforeCheckInteraction={consumeTrialOperation}
           />
         )}
 
