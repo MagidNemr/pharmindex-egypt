@@ -312,19 +312,22 @@ export const FamilyMedsView: React.FC<FamilyMedsViewProps> = ({
             </div>
           </div>
 
-          <form onSubmit={handleAddMember} className="flex w-full gap-2 sm:w-auto sm:min-w-[300px]">
+          <form
+            onSubmit={handleAddMember}
+            className="flex w-full flex-col gap-2 sm:w-auto sm:min-w-[300px] sm:flex-row"
+          >
             <input
               type="text"
               value={newMemberName}
               onChange={(e) => setNewMemberName(e.target.value)}
-              placeholder="اسم الفرد (مثلاً: ماما، بابا، أحمد)"
+              placeholder="اسم الفرد..."
               aria-label="اسم الفرد"
-              className="min-h-[42px] flex-1 rounded-xl border border-slate-300 bg-slate-50 px-3.5 text-sm font-medium text-slate-900 outline-hidden transition-colors focus:border-teal-600 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:focus:border-teal-400"
+              className="min-h-[42px] min-w-0 flex-1 rounded-xl border border-slate-300 bg-slate-50 px-3.5 text-sm font-medium text-slate-900 outline-hidden transition-colors focus:border-teal-600 focus:bg-white dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:focus:border-teal-400"
             />
             <button
               type="submit"
               disabled={!newMemberName.trim()}
-              className="inline-flex min-h-[42px] shrink-0 items-center gap-1.5 rounded-xl bg-teal-700 px-4 text-sm font-bold text-white transition-colors hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-50 dark:bg-teal-600 dark:hover:bg-teal-700"
+              className="inline-flex min-h-[42px] w-full shrink-0 items-center justify-center gap-1.5 rounded-xl bg-teal-700 px-4 text-sm font-bold text-white transition-colors hover:bg-teal-800 disabled:cursor-not-allowed disabled:opacity-50 sm:w-auto dark:bg-teal-600 dark:hover:bg-teal-700"
             >
               <UserPlus className="h-4 w-4" />
               <span>إضافة فرد</span>
