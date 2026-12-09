@@ -57,6 +57,7 @@ import {
   runStaticScanPackage,
 } from '../utils/staticCatalogFallback.ts';
 import { DrugLeafletModal, toLeafletTarget, type LeafletTargetDrug } from './DrugLeafletModal.tsx';
+import { GeminiErrorAlert } from './GeminiErrorAlert.tsx';
 
 interface ScannerViewProps {
   initialMode?: ScannerMode;
@@ -1340,9 +1341,10 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
       )}
 
       {mode === 'package' && ocrError && (
-        <div className="rounded-2xl border border-red-200 bg-red-50 p-5 text-sm text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">
-          {ocrError}
-        </div>
+        <GeminiErrorAlert
+          error={ocrError}
+          className="rounded-2xl border border-red-200 bg-red-50 p-5 text-sm text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200"
+        />
       )}
 
       {mode === 'package' && scanResult && (() => {
@@ -1737,9 +1739,10 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
       )}
 
       {mode === 'prescription' && rxError && (
-        <div className="rounded-2xl border border-red-200 bg-red-50 p-5 text-sm text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">
-          {rxError}
-        </div>
+        <GeminiErrorAlert
+          error={rxError}
+          className="rounded-2xl border border-red-200 bg-red-50 p-5 text-sm text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200"
+        />
       )}
 
       {mode === 'prescription' && rxResult && (

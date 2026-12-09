@@ -27,6 +27,7 @@ import {
 } from '../utils/leafletCache.ts';
 import { downloadDrugLeafletPdf } from '../utils/leafletPdf.ts';
 import { buildLeafletShareText, buildWhatsAppLeafletShareUrl } from '../utils/shareDrug.ts';
+import { GeminiErrorAlert } from './GeminiErrorAlert.tsx';
 
 export interface LeafletTargetDrug {
   id?: number | string;
@@ -542,17 +543,20 @@ export const DrugLeafletModal: React.FC<DrugLeafletModalProps> = ({
           ) : (
             <div className="space-y-4">
               {error && (
-                <div className="no-print flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
-                  <span>{error}</span>
-                  <button
-                    type="button"
-                    onClick={handleRetry}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-amber-700"
-                  >
-                    <RefreshCw className="h-3.5 w-3.5" />
-                    <span>إعادة التوليد</span>
-                  </button>
-                </div>
+                <GeminiErrorAlert
+                  error={error}
+                  className="no-print rounded-xl border border-amber-300 bg-amber-50 p-4 text-xs text-amber-950 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
+                  action={
+                    <button
+                      type="button"
+                      onClick={handleRetry}
+                      className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-amber-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-amber-700"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" />
+                      <span>إعادة التوليد</span>
+                    </button>
+                  }
+                />
               )}
 
               <div className="divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white dark:divide-slate-800 dark:border-slate-800 dark:bg-slate-950/50">

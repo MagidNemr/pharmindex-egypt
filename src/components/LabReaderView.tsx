@@ -19,9 +19,10 @@ import {
   ZoomIn,
 } from 'lucide-react';
 import type { LabAnalysisResult, LabResultStatus } from '../types.ts';
-import { analyzeLabReportClient } from '../utils/clientGemini.ts';
+import { analyzeLabReportClient, isClientGeminiConfigured } from '../utils/clientGemini.ts';
 import { captureZoomedVideoFrame } from '../utils/imageEnhancer.ts';
 import { fetchApiJson, StaticHostUnavailableError } from '../utils/safeApiFetch.ts';
+import { GeminiErrorAlert } from './GeminiErrorAlert.tsx';
 
 interface LabReaderViewProps {
   onBeforeScan?: () => boolean;
@@ -136,17 +137,21 @@ export const LabReaderView: React.FC<LabReaderViewProps> = ({ onBeforeScan, onOp
 
     try {
       let analysis: LabAnalysisResult;
-      try {
-        analysis = await fetchApiJson<LabAnalysisResult>('/api/ai/analyze-lab', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ imageBase64: dataUrl, mimeType }),
-        });
-      } catch (err) {
-        if (err instanceof StaticHostUnavailableError) {
-          analysis = await analyzeLabReportClient(dataUrl, mimeType);
-        } else {
-          throw err;
+      if (isClientGeminiConfigured()) {
+        analysis = await analyzeLabReportClient(dataUrl, mimeType);
+      } else {
+        try {
+          analysis = await fetchApiJson<LabAnalysisResult>('/api/ai/analyze-lab', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ imageBase64: dataUrl, mimeType }),
+          });
+        } catch (err) {
+          if (err instanceof StaticHostUnavailableError) {
+            analysis = await analyzeLabReportClient(dataUrl, mimeType);
+          } else {
+            throw err;
+          }
         }
       }
 
@@ -517,9 +522,10 @@ export const LabReaderView: React.FC<LabReaderViewProps> = ({ onBeforeScan, onOp
         )}
 
         {error && (
-          <div className="mt-5 rounded-xl border border-rose-200 bg-rose-50 p-4 text-xs font-semibold text-rose-900 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200">
-            {error}
-          </div>
+          <GeminiErrorAlert
+            error={error}
+            className="mt-5 rounded-xl border border-rose-200 bg-rose-50 p-4 text-xs text-rose-900 dark:border-rose-900/60 dark:bg-rose-950/40 dark:text-rose-200"
+          />
         )}
       </section>
 

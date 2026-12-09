@@ -22,6 +22,7 @@ import {
   matchKeywordsInCatalog,
   normalizeArabicSearchText,
 } from '../utils/staticCatalogFallback.ts';
+import { GeminiErrorAlert } from './GeminiErrorAlert.tsx';
 
 interface DrugInteractionCheckerProps {
   catalogDrugs: Drug[];
@@ -568,9 +569,10 @@ export const DrugInteractionChecker: React.FC<DrugInteractionCheckerProps> = ({
       </form>
 
       {error && (
-        <div className="mt-4 rounded-xl border border-red-200 bg-red-50 p-4 text-xs text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">
-          {error}
-        </div>
+        <GeminiErrorAlert
+          error={error}
+          className="mt-4 rounded-xl border border-red-200 bg-red-50 p-4 text-xs text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200"
+        />
       )}
 
       {result && (() => {

@@ -17,6 +17,7 @@ import {
 import { fetchApiJson, StaticHostUnavailableError } from '../utils/safeApiFetch.ts';
 import { loadStaticEgyptianDrugs, matchKeywordsInCatalog } from '../utils/staticCatalogFallback.ts';
 import { DrugInteractionChecker } from './DrugInteractionChecker.tsx';
+import { GeminiErrorAlert } from './GeminiErrorAlert.tsx';
 
 interface AdvisorViewProps {
   initialTab?: AdvisorTab;
@@ -447,9 +448,10 @@ export const AdvisorView: React.FC<AdvisorViewProps> = ({
             )}
 
             {error && (
-              <p className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200">
-                {error}
-              </p>
+              <GeminiErrorAlert
+                error={error}
+                className="rounded-xl border border-red-200 bg-red-50 p-3 text-xs text-red-800 dark:border-red-900 dark:bg-red-950/40 dark:text-red-200"
+              />
             )}
           </div>
 
