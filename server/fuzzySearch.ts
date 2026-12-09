@@ -1,13 +1,25 @@
 import type { Drug } from '../src/types.ts';
 
+function normalizeConcentrationUnits(text: string): string {
+  return text
+    .replace(
+      /(^|[\s\d/.,+\-])(?:ملليجرام|مليجرام|مللي\s+جرام|ملي\s+جرام|مللي|ملي|ملجم|مجم)(?=$|[\s\d/.,+\-])/gi,
+      '$1 mg '
+    )
+    .replace(/(^|[\s\d/.,+\-])(?:جرام|جم)(?=$|[\s\d/.,+\-])/gi, '$1 g ')
+    .replace(/(\d)\s*(mg|g)(?=$|[\s\d/.,+\-])/gi, '$1 $2');
+}
+
 export function normalizeSearchText(input: string): string {
-  return input
+  const preNormalized = input
     .toLowerCase()
     .replace(/[\u064B-\u065F\u0670\u0640]/g, '') // Strip Arabic diacritics & tatweel
     .replace(/[أإآٱ]/g, 'ا') // Normalize Alef forms
     .replace(/ة/g, 'ه') // Normalize Ta Marbuta -> Ha
     .replace(/[ىئ]/g, 'ي') // Normalize Alef Maksura & Ya Hamza -> Ya
-    .replace(/ؤ/g, 'و') // Normalize Waw Hamza -> Waw
+    .replace(/ؤ/g, 'و'); // Normalize Waw Hamza -> Waw
+
+  return normalizeConcentrationUnits(preNormalized)
     .replace(/[^\p{L}\p{N}\s]/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
@@ -107,16 +119,21 @@ export function drugMatchesNormalizedTokens(drug: Drug, rawQuery: string): boole
   return tokens.every((tok) => haystack.includes(tok));
 }
 
+const UNIT_OR_NUMBER_TOKEN_RE = /^(?:\d+|mg|g)$/;
+
 export function scoreDrugFuzzySimilarity(drug: Drug, rawQuery: string): number {
   const normQ = normalizeSearchText(rawQuery);
   if (!normQ) return 0;
 
   const qTokens = normQ.split(' ').filter((t) => t.length >= 2);
+  const strengthNorm = normalizeSearchText(drug.strength || '');
   const primaryFields = [
     normalizeSearchText(drug.trade_name_ar),
     normalizeSearchText(drug.trade_name_en),
     normalizeSearchText(drug.active_ingredient),
     normalizeSearchText(drug.scientific_name),
+    strengthNorm ? `${normalizeSearchText(drug.trade_name_ar)} ${strengthNorm}`.trim() : '',
+    strengthNorm ? `${normalizeSearchText(drug.trade_name_en)} ${strengthNorm}`.trim() : '',
   ].filter(Boolean);
 
   let bestScore = 0;
@@ -126,16 +143,32 @@ export function scoreDrugFuzzySimilarity(drug: Drug, rawQuery: string): number {
     const fullRatio = similarityRatio(normQ, field);
     if (fullRatio > bestScore) bestScore = fullRatio;
 
-    // Word-by-word comparison (useful when brand has strength e.g. "Panadol Extra" vs "Pnadol")
     const fieldWords = field.split(' ').filter((w) => w.length >= 2);
-    for (const fw of fieldWords) {
-      const wholeWordToQuery = similarityRatio(normQ, fw);
-      if (wholeWordToQuery > bestScore) bestScore = wholeWordToQuery;
-
-      for (const qt of qTokens) {
-        const tokScore = similarityRatio(qt, fw);
-        if (tokScore > bestScore) bestScore = tokScore;
+    if (qTokens.length <= 1) {
+      if (!UNIT_OR_NUMBER_TOKEN_RE.test(normQ)) {
+        for (const fw of fieldWords) {
+          if (UNIT_OR_NUMBER_TOKEN_RE.test(fw)) continue;
+          const wholeWordToQuery = similarityRatio(normQ, fw);
+          if (wholeWordToQuery > bestScore) bestScore = wholeWordToQuery;
+        }
       }
+    } else if (fieldWords.length > 0) {
+      // Multi-token query: score every query token against best word in this field
+      // so matching only a unit like "mg" or "500" never yields a false positive.
+      let minTokenScore = 1;
+      let sumTokenScore = 0;
+      for (const qt of qTokens) {
+        let bestForToken = 0;
+        for (const fw of fieldWords) {
+          const s = similarityRatio(qt, fw);
+          if (s > bestForToken) bestForToken = s;
+        }
+        if (bestForToken < minTokenScore) minTokenScore = bestForToken;
+        sumTokenScore += bestForToken;
+      }
+      const avgTokenScore = sumTokenScore / qTokens.length;
+      const combinedScore = Math.min(avgTokenScore, minTokenScore + 0.12);
+      if (combinedScore > bestScore) bestScore = combinedScore;
     }
   }
 
@@ -151,7 +184,7 @@ export function findClosestFuzzyDrugs(allDrugs: Drug[], rawQuery: string, limit 
       drug,
       score: scoreDrugFuzzySimilarity(drug, rawQuery),
     }))
-    .filter((entry) => entry.score >= 0.65)
+    .filter((entry) => entry.score >= 0.75)
     .sort((a, b) => b.score - a.score || b.drug.is_verified - a.drug.is_verified);
 
   const unique: Drug[] = [];
