@@ -147,7 +147,7 @@ export function findFuzzySuggestions(allDrugs: Drug[], rawQuery: string, limit =
       }
       return { drug, score: best };
     })
-    .filter((x) => x.score >= 0.45)
+    .filter((x) => x.score >= 0.65)
     .sort((a, b) => b.score - a.score);
 
   const unique: Drug[] = [];

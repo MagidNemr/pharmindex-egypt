@@ -24,6 +24,9 @@ const GEMINI_FALLBACK_MODELS = [
 ] as const;
 const RETRY_DELAY_MS = 1200;
 const KEY_COOLDOWN_MS = 60_000;
+const REQUEST_TIMEOUT_MS = 20_000;
+const AI_CACHE_STORAGE_KEY = 'egypt_drug_gemini_cache_v1';
+const MAX_AI_CACHE_ENTRIES = 40;
 export const TECHNICAL_ERROR_MARKER = '\nالسبب التقني: ';
 
 const unavailableModels = new Set<string>();
@@ -31,6 +34,7 @@ const unavailableModels = new Set<string>();
 const clientPool = new Map<string, GoogleGenAI>();
 const exhaustedKeyCooldowns = new Map<string, number>();
 const inFlightRequests = new Map<string, Promise<unknown>>();
+const resolvedAiCache = new Map<string, { value: unknown; expiresAt: number }>();
 const lookupSessionCache = new Map<string, { value: HybridDrugRecord | null; expiresAt: number }>();
 let activeKeyIndex = 0;
 
@@ -111,6 +115,96 @@ function dedupeInFlight<T>(key: string, executor: () => Promise<T>): Promise<T> 
   });
   inFlightRequests.set(key, promise);
   return promise;
+}
+
+interface StoredAiCacheEntry {
+  value: unknown;
+  expiresAt: number;
+  savedAt: number;
+}
+
+function readStoredAiCacheMap(): Record<string, StoredAiCacheEntry> {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return {};
+    const raw = window.localStorage.getItem(AI_CACHE_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    return parsed as Record<string, StoredAiCacheEntry>;
+  } catch {
+    return {};
+  }
+}
+
+function writeStoredAiCacheEntry(key: string, value: unknown, ttlMs: number): void {
+  const now = Date.now();
+  const expiresAt = now + ttlMs;
+  resolvedAiCache.set(key, { value, expiresAt });
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return;
+    const map = readStoredAiCacheMap();
+    const cleanedEntries = Object.entries(map).filter(
+      ([k, entry]) =>
+        k !== key &&
+        entry &&
+        typeof entry === 'object' &&
+        typeof entry.expiresAt === 'number' &&
+        entry.expiresAt > now
+    );
+    cleanedEntries.push([key, { value, expiresAt, savedAt: now }]);
+    cleanedEntries.sort((a, b) => (b[1].savedAt || 0) - (a[1].savedAt || 0));
+    const trimmed = Object.fromEntries(cleanedEntries.slice(0, MAX_AI_CACHE_ENTRIES));
+    window.localStorage.setItem(AI_CACHE_STORAGE_KEY, JSON.stringify(trimmed));
+  } catch {
+    // Fallback gracefully if storage quota is full or blocked
+    try {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.setItem(
+          AI_CACHE_STORAGE_KEY,
+          JSON.stringify({ [key]: { value, expiresAt, savedAt: now } })
+        );
+      }
+    } catch {
+      // Ignore unrecoverable storage errors
+    }
+  }
+}
+
+function readCachedAiResult<T>(key: string): T | undefined {
+  const now = Date.now();
+  const mem = resolvedAiCache.get(key);
+  if (mem) {
+    if (mem.expiresAt > now) {
+      return mem.value as T;
+    }
+    resolvedAiCache.delete(key);
+  }
+  const map = readStoredAiCacheMap();
+  const stored = map[key];
+  if (stored && typeof stored.expiresAt === 'number' && stored.expiresAt > now) {
+    resolvedAiCache.set(key, { value: stored.value, expiresAt: stored.expiresAt });
+    return stored.value as T;
+  }
+  return undefined;
+}
+
+async function withPersistentAiCache<T>(
+  key: string,
+  ttlMs: number,
+  executor: () => Promise<T>,
+  shouldPersist: (val: T) => boolean = () => true
+): Promise<T> {
+  const cached = readCachedAiResult<T>(key);
+  if (cached !== undefined) {
+    return cached;
+  }
+  return dedupeInFlight(key, async () => {
+    const fresh = await executor();
+    if (shouldPersist(fresh)) {
+      writeStoredAiCacheEntry(key, fresh, ttlMs);
+    }
+    return fresh;
+  });
 }
 
 function sanitizeKeyTokens(text: string): string {
@@ -242,10 +336,40 @@ function isQuotaExhaustedOnly(err: unknown): boolean {
   );
 }
 
+function isTimeoutOrAbortError(err: unknown): boolean {
+  const msg = extractRawErrorText(err).toLowerCase();
+  return (
+    msg.includes('timeout') ||
+    msg.includes('20000ms') ||
+    msg.includes('aborterror') ||
+    msg.includes('aborted')
+  );
+}
+
+function isNetworkOfflineError(err: unknown): boolean {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return true;
+  }
+  const msg = extractRawErrorText(err).toLowerCase();
+  return (
+    msg.includes('offline') ||
+    msg.includes('failed to fetch') ||
+    msg.includes('networkerror') ||
+    msg.includes('network request failed') ||
+    msg.includes('err_internet_disconnected')
+  );
+}
+
 function getArabicSummaryForError(err: unknown): string {
   const msg = extractRawErrorText(err).toLowerCase();
   if (msg.includes('vite_gemini_api_key') || msg.includes('gemini_api_key')) {
     return 'لم يتم ضبط مفتاح Gemini API في إعدادات الاستضافة.';
+  }
+  if (isNetworkOfflineError(err)) {
+    return 'لا يوجد اتصال بالإنترنت أو تعذّر الوصول للشبكة؛ تأكد من اتصالك ثم أعد المحاولة.';
+  }
+  if (isTimeoutOrAbortError(err)) {
+    return 'انتهت مهلة انتظار الخدمة (20 ثانية)؛ يرجى المحاولة مرة أخرى.';
   }
   if (
     msg.includes('api_key_invalid') ||
@@ -258,17 +382,23 @@ function getArabicSummaryForError(err: unknown): string {
   ) {
     return 'تعذر التحقق من صلاحية مفتاح Gemini API حالياً.';
   }
-  if (msg.includes('429') || msg.includes('resource_exhausted') || msg.includes('quota') || msg.includes('rate limit')) {
-    return 'تم تجاوز حصة الطلبات المتاحة أو تشهد الخدمة ضغطاً مرتفعاً حالياً.';
+  if (
+    msg.includes('429') ||
+    msg.includes('resource_exhausted') ||
+    msg.includes('quota') ||
+    msg.includes('rate limit') ||
+    msg.includes('too many requests')
+  ) {
+    return 'ضغط مؤقت على الخدمة (429)، جرّب بعد دقيقة.';
   }
   if (msg.includes('503') || msg.includes('unavailable') || msg.includes('high demand') || msg.includes('overloaded')) {
-    return 'خوادم الذكاء الاصطناعي مزدحمة مؤقتاً في الوقت الحالي. يرجى المحاولة بعد قليل.';
+    return 'ضغط مؤقت على خوادم الذكاء الاصطناعي، جرّب بعد دقيقة.';
   }
   if (msg.includes('404') || msg.includes('not_found') || msg.includes('model')) {
     return 'تعذر الوصول إلى نموذج الذكاء الاصطناعي المطلوب حالياً.';
   }
-  if (msg.includes('failed to fetch') || msg.includes('network') || msg.includes('timeout')) {
-    return 'تعذر الاتصال بخدمة الذكاء الاصطناعي؛ يرجى التأكد من استقرار الإنترنت ثم المحاولة مرة أخرى.';
+  if (msg.includes('network')) {
+    return 'تعذر الاتصال بالإنترنت؛ يرجى التأكد من استقرار الشبكة ثم المحاولة مرة أخرى.';
   }
   return 'تعذر إتمام طلب الذكاء الاصطناعي حالياً. يرجى المحاولة مرة أخرى بعد لحظات.';
 }
@@ -326,7 +456,49 @@ type GenerateContentRequestBody = Omit<Parameters<GoogleGenAI['models']['generat
  * - Automatic multi-key rotation when VITE_GEMINI_API_KEY contains comma-separated keys
  * - Silent switch to the next healthy key on 429 / Quota Exceeded / rate-limit errors
  */
+async function callGenerateContentWithTimeout(
+  ai: GoogleGenAI,
+  model: string,
+  request: GenerateContentRequestBody
+) {
+  const controller = new AbortController();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      controller.abort();
+      reject(new Error(`Request timeout after ${REQUEST_TIMEOUT_MS}ms`));
+    }, REQUEST_TIMEOUT_MS);
+  });
+
+  const requestWithSignal: GenerateContentRequestBody = {
+    ...request,
+    config: {
+      ...(request.config || {}),
+      abortSignal: controller.signal,
+    },
+  };
+
+  try {
+    return await Promise.race([
+      ai.models.generateContent({
+        ...requestWithSignal,
+        model,
+      }),
+      timeoutPromise,
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
+}
+
 async function generateContentWithResilience(request: GenerateContentRequestBody) {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    throw new Error(
+      `لا يوجد اتصال بالإنترنت حالياً؛ تأكد من الشبكة ثم أعد المحاولة.${TECHNICAL_ERROR_MARKER}Browser offline (navigator.onLine === false)`
+    );
+  }
+
   const keys = getClientGeminiKeysOrThrow();
   let lastError: unknown = null;
   const maxPasses = 2;
@@ -360,15 +532,15 @@ async function generateContentWithResilience(request: GenerateContentRequestBody
         const key = keys[idx];
         const ai = getClientForKey(key);
         try {
-          const result = await ai.models.generateContent({
-            ...request,
-            model,
-          });
+          const result = await callGenerateContentWithTimeout(ai, model, request);
           exhaustedKeyCooldowns.delete(key);
           activeKeyIndex = idx;
           return result;
         } catch (err) {
           lastError = err;
+          if (isNetworkOfflineError(err) || isTimeoutOrAbortError(err)) {
+            throw new Error(toArabicGeminiError(err));
+          }
           if (isModelUnavailableError(err)) {
             unavailableModels.add(model);
             break;
@@ -399,7 +571,7 @@ export async function analyzeDrugImageClient(base64Data: string, mimeType: strin
   const cleanBase64 = base64Data.includes(',') ? base64Data.split(',')[1] : base64Data;
   const dedupeKey = `ocr:${buildMediaFingerprint(mimeType, cleanBase64)}`;
 
-  return dedupeInFlight(dedupeKey, async () => {
+  return withPersistentAiCache(dedupeKey, 24 * 60 * 60_000, async () => {
     const response = await generateContentWithResilience({
       contents: {
         parts: [
@@ -512,7 +684,7 @@ export async function analyzePrescriptionClient(
   const cleanBase64 = base64Data.includes(',') ? base64Data.split(',')[1] : base64Data;
   const dedupeKey = `rx:${buildMediaFingerprint(mimeType, cleanBase64)}`;
 
-  return dedupeInFlight(dedupeKey, async () => {
+  return withPersistentAiCache(dedupeKey, 24 * 60 * 60_000, async () => {
     const response = await generateContentWithResilience({
       contents: {
         parts: [
@@ -637,12 +809,13 @@ export async function askDrugAdvisorClient(params: {
   history: { role: 'user' | 'assistant'; content: string }[];
   contextDrugs: Drug[];
 }): Promise<string> {
-  const dedupeKey = `advisor:${normalizeKeyPart(params.question)}|${params.history.length}|${params.contextDrugs
+  const lastTurn = params.history.length > 0 ? normalizeKeyPart(params.history[params.history.length - 1]?.content).slice(0, 64) : '';
+  const dedupeKey = `advisor:${normalizeKeyPart(params.question)}|${params.history.length}|${lastTurn}|${params.contextDrugs
     .slice(0, 6)
     .map((d) => d.id)
     .join(',')}`;
 
-  return dedupeInFlight(dedupeKey, async () => {
+  return withPersistentAiCache(dedupeKey, 30 * 60_000, async () => {
     const drugsSummary = params.contextDrugs.length
       ? params.contextDrugs
           .slice(0, 6)
@@ -695,7 +868,7 @@ export async function checkDrugInteractionClient(
 
   const dedupeKey = `interaction:${drugsList.map(normalizeKeyPart).sort().join('|')}`;
 
-  return dedupeInFlight(dedupeKey, async () => {
+  return withPersistentAiCache(dedupeKey, 7 * 24 * 60 * 60_000, async () => {
     const numberedDrugs = drugsList.map((d, idx) => `${idx + 1}. ${d}`).join('\n');
 
     const response = await generateContentWithResilience({
@@ -779,7 +952,10 @@ export async function lookupDrugViaAiClient(query: string, barcode?: string): Pr
     return cached.value;
   }
 
-  return dedupeInFlight(dedupeKey, async () => {
+  return withPersistentAiCache(
+    dedupeKey,
+    24 * 60 * 60_000,
+    async () => {
     try {
       const response = await generateContentWithResilience({
         contents: `ابحث وقدم بطاقة مرجعية علمية باللغة العربية عن الدواء أو المادة الفعالة التالية: "${target}"${
@@ -859,7 +1035,9 @@ export async function lookupDrugViaAiClient(query: string, barcode?: string): Pr
     } catch {
       return null;
     }
-  });
+    },
+    (record) => record !== null
+  );
 }
 
 export async function translateExternalDrugsClient(records: HybridDrugRecord[]): Promise<HybridDrugRecord[]> {
@@ -870,7 +1048,7 @@ export async function translateExternalDrugsClient(records: HybridDrugRecord[]):
     .sort()
     .join('|')}`;
 
-  return dedupeInFlight(dedupeKey, async () => {
+  return withPersistentAiCache(dedupeKey, 24 * 60 * 60_000, async () => {
     try {
       const compactInput = records.slice(0, 4).map((r) => ({
         id: r.id,
@@ -960,7 +1138,7 @@ export async function generateDrugLeafletClient(params: {
     params.active_ingredient
   )}|${normalizeKeyPart(params.strength)}`;
 
-  return dedupeInFlight(dedupeKey, async () => {
+  return withPersistentAiCache(dedupeKey, 7 * 24 * 60 * 60_000, async () => {
     const response = await generateContentWithResilience({
       contents: `أنت مرجع صيدلاني عربي متخصص في الدستور الدوائي المصري والنشرات الداخلية المعتمدة للأدوية.
 اكتب النشرة الطبية الداخلية المعتمدة الكاملة باللغة العربية الفصحى الواضحة والمنظمة للدواء التالي:
@@ -1054,7 +1232,7 @@ export async function analyzeLabReportClient(
   const cleanBase64 = base64Data.includes(',') ? base64Data.split(',')[1] : base64Data;
   const dedupeKey = `lab:${buildMediaFingerprint(mimeType, cleanBase64)}`;
 
-  return dedupeInFlight(dedupeKey, async () => {
+  return withPersistentAiCache(dedupeKey, 24 * 60 * 60_000, async () => {
     const response = await generateContentWithResilience({
       contents: {
         parts: [
