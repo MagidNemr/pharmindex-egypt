@@ -17,10 +17,16 @@ declare const process: {
   };
 };
 
-const GEMINI_MODEL = 'gemini-2.5-flash';
+const GEMINI_FALLBACK_MODELS = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.8-flash',
+  'gemini-2.5-flash-lite',
+] as const;
 const RETRY_DELAY_MS = 1200;
 const KEY_COOLDOWN_MS = 60_000;
 export const TECHNICAL_ERROR_MARKER = '\nالسبب التقني: ';
+
+const unavailableModels = new Set<string>();
 
 const clientPool = new Map<string, GoogleGenAI>();
 const exhaustedKeyCooldowns = new Map<string, number>();
@@ -182,6 +188,19 @@ function extractRawErrorText(err: unknown): string {
   return String(err);
 }
 
+function isModelUnavailableError(err: unknown): boolean {
+  const msg = extractRawErrorText(err).toLowerCase();
+  return (
+    msg.includes('404') ||
+    msg.includes('not_found') ||
+    msg.includes('not found') ||
+    msg.includes('no longer available') ||
+    msg.includes('not supported for generatecontent') ||
+    msg.includes('is deprecated') ||
+    (msg.includes('model') && msg.includes('unavailable'))
+  );
+}
+
 function isQuotaOrKeyRotationError(err: unknown): boolean {
   const msg = extractRawErrorText(err).toLowerCase();
   return (
@@ -301,10 +320,11 @@ export function splitGeminiErrorMessage(input: unknown): {
 type GenerateContentRequestBody = Omit<Parameters<GoogleGenAI['models']['generateContent']>[0], 'model'>;
 
 /**
- * Calls `gemini-2.5-flash` exclusively with:
+ * Calls fallback Gemini models in order:
+ * `["gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-2.5-flash-lite"]`
+ * - Automatically moves to the next model on 404 / not found / no longer available without erroring
  * - Automatic multi-key rotation when VITE_GEMINI_API_KEY contains comma-separated keys
  * - Silent switch to the next healthy key on 429 / Quota Exceeded / rate-limit errors
- * - Brief retry round when all configured keys experience transient pressure
  */
 async function generateContentWithResilience(request: GenerateContentRequestBody) {
   const keys = getClientGeminiKeysOrThrow();
@@ -312,52 +332,64 @@ async function generateContentWithResilience(request: GenerateContentRequestBody
   const maxPasses = 2;
 
   for (let pass = 0; pass < maxPasses; pass++) {
-    const now = Date.now();
-    const startIdx = activeKeyIndex % keys.length;
-    const orderedIndices: number[] = [];
+    const candidateModels = GEMINI_FALLBACK_MODELS.filter((m) => !unavailableModels.has(m));
+    const modelsToTry = candidateModels.length > 0 ? candidateModels : [...GEMINI_FALLBACK_MODELS];
+    let encounteredRetryableQuotaOrBusy = false;
 
-    // Prefer keys that are not currently in a 429 cooldown window
-    for (let offset = 0; offset < keys.length; offset++) {
-      const idx = (startIdx + offset) % keys.length;
-      const cooldownUntil = exhaustedKeyCooldowns.get(keys[idx]) || 0;
-      if (cooldownUntil <= now) {
-        orderedIndices.push(idx);
-      }
-    }
-    // Fallback to cooled-down keys in order if all keys are currently marked exhausted
-    if (orderedIndices.length === 0) {
+    for (const model of modelsToTry) {
+      const now = Date.now();
+      const startIdx = activeKeyIndex % keys.length;
+      const orderedIndices: number[] = [];
+
+      // Prefer keys that are not currently in a 429 cooldown window
       for (let offset = 0; offset < keys.length; offset++) {
-        orderedIndices.push((startIdx + offset) % keys.length);
+        const idx = (startIdx + offset) % keys.length;
+        const cooldownUntil = exhaustedKeyCooldowns.get(keys[idx]) || 0;
+        if (cooldownUntil <= now) {
+          orderedIndices.push(idx);
+        }
+      }
+      // Fallback to cooled-down keys in order if all keys are currently marked exhausted
+      if (orderedIndices.length === 0) {
+        for (let offset = 0; offset < keys.length; offset++) {
+          orderedIndices.push((startIdx + offset) % keys.length);
+        }
+      }
+
+      for (const idx of orderedIndices) {
+        const key = keys[idx];
+        const ai = getClientForKey(key);
+        try {
+          const result = await ai.models.generateContent({
+            ...request,
+            model,
+          });
+          exhaustedKeyCooldowns.delete(key);
+          activeKeyIndex = idx;
+          return result;
+        } catch (err) {
+          lastError = err;
+          if (isModelUnavailableError(err)) {
+            unavailableModels.add(model);
+            break;
+          }
+          if (!isQuotaOrKeyRotationError(err)) {
+            throw new Error(toArabicGeminiError(err));
+          }
+          encounteredRetryableQuotaOrBusy = true;
+          if (isQuotaExhaustedOnly(err)) {
+            exhaustedKeyCooldowns.set(key, Date.now() + KEY_COOLDOWN_MS);
+          }
+          // Advance pointer so subsequent requests start from the next candidate key
+          activeKeyIndex = (idx + 1) % keys.length;
+        }
       }
     }
 
-    for (const idx of orderedIndices) {
-      const key = keys[idx];
-      const ai = getClientForKey(key);
-      try {
-        const result = await ai.models.generateContent({
-          ...request,
-          model: GEMINI_MODEL,
-        });
-        exhaustedKeyCooldowns.delete(key);
-        activeKeyIndex = idx;
-        return result;
-      } catch (err) {
-        lastError = err;
-        if (!isQuotaOrKeyRotationError(err)) {
-          throw new Error(toArabicGeminiError(err));
-        }
-        if (isQuotaExhaustedOnly(err)) {
-          exhaustedKeyCooldowns.set(key, Date.now() + KEY_COOLDOWN_MS);
-        }
-        // Advance pointer so subsequent requests start from the next candidate key
-        activeKeyIndex = (idx + 1) % keys.length;
-      }
+    if (!encounteredRetryableQuotaOrBusy || pass >= maxPasses - 1) {
+      break;
     }
-
-    if (pass < maxPasses - 1) {
-      await sleep(RETRY_DELAY_MS);
-    }
+    await sleep(RETRY_DELAY_MS);
   }
 
   throw new Error(toArabicGeminiError(lastError));
