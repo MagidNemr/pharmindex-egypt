@@ -268,8 +268,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
     startVoiceWithLang(voiceLang);
   };
 
-  const handleToggleVoiceLang = () => {
-    const nextLang: VoiceSearchLang = voiceLang === 'ar-EG' ? 'en-US' : 'ar-EG';
+  const handleSelectVoiceLang = (nextLang: VoiceSearchLang) => {
     setVoiceLang(nextLang);
     setVoiceError(null);
     if (voiceListening) {
@@ -431,60 +430,14 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                   onChange={(e) => onSearchChange(e.target.value)}
                   placeholder="ابحث عن دواء..."
                   aria-label="ابحث عن دواء"
-                  className="h-11 w-full min-w-0 rounded-xl bg-transparent pr-11 pl-2 text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none sm:h-12 dark:text-white"
+                  className="h-11 w-full min-w-0 rounded-xl bg-transparent pr-11 pl-3 text-sm font-medium text-slate-900 placeholder:text-slate-400 focus:outline-none sm:h-12 dark:text-white"
                 />
               </div>
-
-              {voiceSupported && (
-                <div className="flex shrink-0 items-center gap-1">
-                  <button
-                    type="button"
-                    onClick={handleToggleVoiceLang}
-                    title={
-                      voiceLang === 'ar-EG'
-                        ? 'لغة الإملاء: العربية (اضغط للتبديل للإنجليزية)'
-                        : 'لغة الإملاء: الإنجليزية (اضغط للتبديل للعربية)'
-                    }
-                    aria-label={
-                      voiceLang === 'ar-EG'
-                        ? 'تبديل لغة الإملاء الصوتي إلى الإنجليزية'
-                        : 'تبديل لغة الإملاء الصوتي إلى العربية'
-                    }
-                    className="inline-flex h-10 shrink-0 items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 text-[11px] font-extrabold text-slate-700 transition-colors hover:border-teal-400 hover:text-teal-800 whitespace-nowrap sm:h-10 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-                  >
-                    <span className={voiceLang === 'ar-EG' ? 'text-teal-700 dark:text-teal-400' : 'opacity-45'}>ع</span>
-                    <span className="opacity-35">/</span>
-                    <span className={voiceLang === 'en-US' ? 'text-teal-700 dark:text-teal-400' : 'opacity-45'}>EN</span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={handleToggleVoiceSearch}
-                    aria-pressed={voiceListening}
-                    title={voiceListening ? 'إيقاف الإملاء الصوتي' : 'بحث بالإملاء الصوتي'}
-                    aria-label={voiceListening ? 'إيقاف الإملاء الصوتي' : 'بحث بالإملاء الصوتي'}
-                    className={`relative inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-teal-500 sm:h-11 sm:w-11 ${
-                      voiceListening
-                        ? 'bg-red-50 text-red-600 ring-2 ring-red-400 dark:bg-red-950/70 dark:text-red-400'
-                        : 'bg-teal-50/90 text-teal-700 hover:bg-teal-100 dark:bg-slate-800 dark:text-teal-300 dark:hover:bg-slate-700'
-                    }`}
-                  >
-                    {voiceListening ? (
-                      <>
-                        <span className="pointer-events-none absolute inset-0 animate-ping rounded-xl bg-red-400/25" />
-                        <MicOff className="relative h-4 w-4 sm:h-5 sm:w-5" />
-                      </>
-                    ) : (
-                      <Mic className="h-4 w-4 sm:h-5 sm:w-5" />
-                    )}
-                  </button>
-                </div>
-              )}
 
               <button
                 type="submit"
                 disabled={globalSearching}
-                className="btn-3d-royal inline-flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl px-3.5 text-xs font-extrabold disabled:opacity-70 sm:h-12 sm:gap-2 sm:px-6 sm:text-sm whitespace-nowrap"
+                className="btn-3d-royal inline-flex h-11 shrink-0 items-center justify-center gap-2 rounded-xl px-5 text-xs font-extrabold disabled:opacity-70 sm:h-12 sm:px-6 sm:text-sm whitespace-nowrap"
               >
                 {globalSearching ? (
                   <Loader2 className="h-4 w-4 animate-spin shrink-0" />
@@ -505,24 +458,54 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
             </button>
           </div>
 
-          {voiceListening && (
-            <div
-              role="status"
-              aria-live="polite"
-              className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-emerald-300/40 bg-emerald-950/45 px-3.5 py-2 text-xs font-bold text-emerald-100 backdrop-blur-xs"
-            >
-              <div className="flex items-center gap-2">
-                <span className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-red-400" />
-                <span>
-                  جاري الاستماع الآن ({voiceLang === 'ar-EG' ? 'العربية' : 'EN'})... انطق اسم الدواء
-                </span>
-              </div>
+          {voiceSupported && (
+            <div className="mt-2.5 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => handleSelectVoiceLang('ar-EG')}
+                aria-pressed={voiceLang === 'ar-EG'}
+                className={`inline-flex min-h-[40px] items-center justify-center rounded-xl border px-3.5 py-1.5 text-xs font-extrabold transition-colors whitespace-nowrap shrink-0 ${
+                  voiceLang === 'ar-EG'
+                    ? 'border-white bg-white text-emerald-950 shadow-sm'
+                    : 'border-white/25 bg-white/10 text-white hover:bg-white/20'
+                }`}
+              >
+                عربي
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleSelectVoiceLang('en-US')}
+                aria-pressed={voiceLang === 'en-US'}
+                className={`inline-flex min-h-[40px] items-center justify-center rounded-xl border px-3.5 py-1.5 text-xs font-extrabold transition-colors whitespace-nowrap shrink-0 ${
+                  voiceLang === 'en-US'
+                    ? 'border-white bg-white text-emerald-950 shadow-sm'
+                    : 'border-white/25 bg-white/10 text-white hover:bg-white/20'
+                }`}
+              >
+                EN
+              </button>
+
               <button
                 type="button"
                 onClick={handleToggleVoiceSearch}
-                className="shrink-0 rounded-lg bg-white/15 px-2.5 py-1 text-[11px] font-extrabold text-white hover:bg-white/25"
+                aria-pressed={voiceListening}
+                title={voiceListening ? 'إيقاف الميكروفون' : 'إملاء صوتي'}
+                aria-label={voiceListening ? 'إيقاف الميكروفون' : 'إملاء صوتي'}
+                className={`relative inline-flex min-h-[40px] min-w-[44px] items-center justify-center rounded-xl border px-3 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/80 shrink-0 ${
+                  voiceListening
+                    ? 'border-red-300 bg-red-600 text-white shadow-sm ring-2 ring-red-300/60'
+                    : 'border-white/25 bg-white/15 text-white hover:bg-white/25'
+                }`}
               >
-                إيقاف
+                {voiceListening ? (
+                  <>
+                    <span className="pointer-events-none absolute inset-0 animate-ping rounded-xl bg-red-400/30" />
+                    <MicOff className="relative h-4 w-4" />
+                  </>
+                ) : (
+                  <Mic className="h-4 w-4" />
+                )}
               </button>
             </div>
           )}
@@ -530,7 +513,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
           {!voiceListening && voiceError && (
             <div
               role="alert"
-              className="mt-3 flex items-center justify-between gap-2 rounded-xl border border-amber-300/40 bg-amber-950/45 px-3.5 py-2 text-xs font-semibold text-amber-100 backdrop-blur-xs"
+              className="mt-2.5 flex items-center justify-between gap-2 rounded-xl border border-amber-300/40 bg-amber-950/45 px-3 py-1.5 text-xs font-semibold text-amber-100"
             >
               <span>{voiceError}</span>
               <button
