@@ -9,6 +9,7 @@ import {
   Home,
   MapPin,
   Share2,
+  Users,
 } from 'lucide-react';
 import { DEFAULT_BLOG_DOWNLOAD_URL } from '../utils/licensing.ts';
 import { PWAInstallButton } from './PWAInstallButton.tsx';
@@ -19,6 +20,7 @@ export type AppRoute =
   | 'lab-reader'
   | 'radar'
   | 'advisor'
+  | 'family-meds'
   | 'pwa-guide'
   | 'admin'
   | 'detail';
@@ -131,6 +133,13 @@ export const Navbar: React.FC<NavbarProps> = ({
       active: activeRoute === 'advisor' && advisorTab === 'pediatric',
       icon: Baby,
       onClick: onOpenPediatric,
+    },
+    {
+      id: 'family-meds',
+      label: 'أدوية العيلة',
+      active: activeRoute === 'family-meds',
+      icon: Users,
+      onClick: () => onNavigate('family-meds'),
     },
   ];
 
