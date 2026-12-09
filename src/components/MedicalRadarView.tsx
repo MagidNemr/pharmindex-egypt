@@ -1314,19 +1314,48 @@ export const MedicalRadarView: React.FC = () => {
               </p>
             </div>
           ) : serverBusyFallback || places.length === 0 ? (
-            <div className="flex min-h-[240px] flex-col items-center justify-center gap-4 rounded-3xl border border-emerald-200/80 bg-white p-6 text-center shadow-xs dark:border-slate-800 dark:bg-slate-900">
+            <div className="flex min-h-[260px] flex-col items-center justify-center gap-4 rounded-3xl border border-emerald-200/80 bg-white p-6 text-center shadow-xs dark:border-slate-800 dark:bg-slate-900">
               <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300">
                 <MapPin className="h-6 w-6" />
               </div>
-              <div className="max-w-sm space-y-1">
+              <div className="max-w-md space-y-1">
                 <h3 className="font-display text-sm font-extrabold text-slate-900 dark:text-white">
                   {serverBusyFallback
-                    ? 'خادم الخرائط مزدحم حالياً'
+                    ? 'خادم الخرائط يستغرق وقتاً أطول من المعتاد حالياً'
                     : 'لا توجد نتائج مسجلة في هذا النطاق الضيق'}
                 </h3>
                 <p className="text-xs leading-relaxed text-slate-600 dark:text-slate-300">
-                  اضغط إعادة المحاولة لتحديث القائمة، أو استخدم أزرار البحث المباشر في خرائط جوجل أسفل الخريطة.
+                  يمكنك فتح البحث المباشر في خرائط جوجل حول «{activeLocationDisplay}» فوراً أو إعادة المحاولة:
                 </p>
+              </div>
+              <div className="grid w-full grid-cols-1 gap-2 sm:grid-cols-3">
+                <a
+                  href={pharmaciesMapsUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={quickServiceBtnClass}
+                >
+                  <span>💊 صيدليات 24 ساعة</span>
+                  <ExternalLink className="h-3.5 w-3.5 shrink-0 text-emerald-600 transition-colors group-hover:text-white dark:text-emerald-400" />
+                </a>
+                <a
+                  href={labsMapsUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={quickServiceBtnClass}
+                >
+                  <span>🔬 معامل التحاليل</span>
+                  <ExternalLink className="h-3.5 w-3.5 shrink-0 text-emerald-600 transition-colors group-hover:text-white dark:text-emerald-400" />
+                </a>
+                <a
+                  href={hospitalsMapsUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={quickServiceBtnClass}
+                >
+                  <span>🏥 مستشفيات الطوارئ</span>
+                  <ExternalLink className="h-3.5 w-3.5 shrink-0 text-emerald-600 transition-colors group-hover:text-white dark:text-emerald-400" />
+                </a>
               </div>
               <button
                 type="button"

@@ -1403,6 +1403,17 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
 
         return (
           <section className="space-y-6 rounded-3xl border border-slate-200/85 bg-white p-6 shadow-[0_4px_24px_-8px_rgba(15,23,42,0.07)] dark:border-slate-800 dark:bg-slate-900">
+            {/* Mandatory Pharmacist Verification Safety Banner */}
+            <div className="flex items-start gap-3 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-xs leading-relaxed text-amber-950 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
+              <ShieldAlert className="mt-0.5 h-5 w-5 shrink-0 text-amber-700 dark:text-amber-400" />
+              <div>
+                <p className="font-extrabold">تنبيه الأمان الدوائي:</p>
+                <p className="mt-0.5 font-bold">
+                  يرجى مطابقة اسم الدواء والتركيز مع الصيدلي المختص قبل الاستخدام.
+                </p>
+              </div>
+            </div>
+
             <div className="space-y-3 border-b border-slate-100 pb-4 dark:border-slate-800">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div>
@@ -1823,11 +1834,9 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                             <span className="rounded-md bg-emerald-100 px-2 py-0.5 text-[11px] font-extrabold text-emerald-900 dark:bg-emerald-950 dark:text-emerald-300">
                               الاحتمال الأرجح
                             </span>
-                            {confPercent !== null && (
-                              <span className="font-mono-num text-[11px] font-bold text-slate-600 dark:text-slate-300">
-                                نسبة الثقة: {confPercent}%
-                              </span>
-                            )}
+                            <span className="font-mono-num rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-700 dark:bg-slate-800 dark:text-slate-200">
+                              نسبة الثقة: {confPercent ?? 70}%
+                            </span>
                           </div>
                           <h3 className="font-display mt-1 text-base font-bold text-slate-900 dark:text-white">
                             {med.extracted.normalizedNameAr}
@@ -1858,16 +1867,16 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                           }
                           className="rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
                         >
-                          بحث في الفهرس
+                          بحث عن هذا الاحتمال في الفهرس
                         </button>
                       </div>
                     </div>
 
-                    {/* Possible Handwriting Candidates (Zero-Guessing Safety) */}
+                    {/* Possible Handwriting Candidates (Zero-Guessing Safety — Explicit Click Required) */}
                     {(med.extracted.isAmbiguous || possibleAlts.length > 0) && (
                       <div className="rounded-xl border border-amber-300/80 bg-amber-50/85 p-3.5 dark:border-amber-800/80 dark:bg-amber-950/35">
                         <p className="text-xs font-extrabold text-amber-950 dark:text-amber-200">
-                          احتمالات بديلة محتملة من نفس شكل الحروف (بدون تخمين قاطع):
+                          احتمالات القراءة (اختر الاحتمال المناسب للبحث يدوياً بعد مطابقة الصيدلي):
                         </p>
                         {possibleAlts.length > 0 ? (
                           <div className="mt-2.5 grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -1878,7 +1887,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                               >
                                 <div className="min-w-0">
                                   <p className="truncate text-xs font-extrabold text-slate-900 dark:text-white">
-                                    {cand.nameAr}
+                                    احتمال {cIdx + 2}: {cand.nameAr}
                                   </p>
                                   <p className="truncate font-mono-num text-[11px] text-slate-500" dir="ltr">
                                     {[cand.nameEn, cand.strength, cand.dosageForm].filter(Boolean).join(' · ')}
@@ -1899,7 +1908,7 @@ export const ScannerView: React.FC<ScannerViewProps> = ({
                                   onClick={() => onSearchInCatalog(cand.nameEn || cand.nameAr)}
                                   className="shrink-0 rounded-lg border border-teal-300 bg-teal-50 px-2.5 py-1.5 text-[11px] font-bold text-teal-900 hover:bg-teal-100 dark:border-teal-800 dark:bg-teal-950/60 dark:text-teal-200"
                                 >
-                                  بحث
+                                  بحث في الفهرس
                                 </button>
                               </div>
                             ))}

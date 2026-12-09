@@ -97,6 +97,62 @@ function getDosageBadgeStyle(form: string): string {
   }
 }
 
+function normalizeClientFuzzyText(input: string): string {
+  return (input || '')
+    .toLowerCase()
+    .replace(/[\u064B-\u065F\u0670]/g, '')
+    .replace(/[أإآ]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/ة/g, 'ه')
+    .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function computeClientLevenshteinSimilarity(a: string, b: string): number {
+  if (!a || !b) return 0;
+  if (a === b) return 1;
+  const lenA = a.length;
+  const lenB = b.length;
+  const prev = new Array<number>(lenB + 1);
+  const curr = new Array<number>(lenB + 1);
+  for (let j = 0; j <= lenB; j++) prev[j] = j;
+  for (let i = 1; i <= lenA; i++) {
+    curr[0] = i;
+    for (let j = 1; j <= lenB; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+    }
+    for (let j = 0; j <= lenB; j++) prev[j] = curr[j];
+  }
+  const maxLen = Math.max(lenA, lenB);
+  return maxLen === 0 ? 1 : (maxLen - prev[lenB]) / maxLen;
+}
+
+function scoreClientDidYouMean(drug: Drug, rawQuery: string): number {
+  const normQ = normalizeClientFuzzyText(rawQuery);
+  if (normQ.length < 2) return 0;
+  const qTokens = normQ.split(' ').filter((t) => t.length >= 2);
+  const fields = [
+    normalizeClientFuzzyText(drug.trade_name_ar),
+    normalizeClientFuzzyText(drug.trade_name_en),
+    normalizeClientFuzzyText(drug.active_ingredient),
+    normalizeClientFuzzyText(drug.scientific_name),
+  ].filter(Boolean);
+
+  let best = 0;
+  for (const f of fields) {
+    best = Math.max(best, computeClientLevenshteinSimilarity(normQ, f));
+    for (const fw of f.split(' ').filter((w) => w.length >= 2)) {
+      best = Math.max(best, computeClientLevenshteinSimilarity(normQ, fw));
+      for (const qt of qTokens) {
+        best = Math.max(best, computeClientLevenshteinSimilarity(qt, fw));
+      }
+    }
+  }
+  return best;
+}
+
 export const CatalogView: React.FC<CatalogViewProps> = ({
   drugs,
   allDrugs,
@@ -210,6 +266,11 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
     searchQuery.trim() || dosageFormFilter !== 'all' || manufacturerFilter !== 'all' || showFavoritesOnly
   );
   const quickForms = useMemo(() => ['all', ...dosageForms.slice(0, 6)], [dosageForms]);
+  const qualifiedDidYouMeanDrugs = useMemo(() => {
+    const q = searchQuery.trim();
+    if (q.length < 2) return [];
+    return didYouMeanDrugs.filter((d) => scoreClientDidYouMean(d, q) >= 0.65);
+  }, [didYouMeanDrugs, searchQuery]);
   const totalCount = displayedLocalDrugs.length + globalDrugs.length + (aiFallbackDrug ? 1 : 0);
 
   const shareOrigin = typeof window !== 'undefined' ? window.location.origin : '';
@@ -624,8 +685,8 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
           </section>
         )}
 
-      {/* Smart Fuzzy Search / Did You Mean Suggestion Banner */}
-      {hasActiveFilters && didYouMeanDrugs.length > 0 && (
+      {/* Smart Fuzzy Search / Did You Mean Suggestion Banner (>= 0.65 similarity only) */}
+      {hasActiveFilters && qualifiedDidYouMeanDrugs.length > 0 && (
         <section
           aria-label="التصحيح التلقائي الذكي"
           className="rounded-2xl border border-amber-300 bg-amber-50/90 p-5 shadow-xs dark:border-amber-800 dark:bg-amber-950/40"
@@ -638,18 +699,18 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                 </p>
                 <button
                   type="button"
-                  onClick={() => onSearchChange(didYouMeanDrugs[0].trade_name_ar)}
+                  onClick={() => onSearchChange(qualifiedDidYouMeanDrugs[0].trade_name_ar)}
                   className="inline-flex min-h-[36px] items-center gap-1.5 rounded-xl border border-teal-300 bg-white px-3.5 py-1 font-display text-sm font-extrabold text-teal-800 shadow-xs transition-transform active:scale-95 hover:bg-teal-50 dark:border-teal-700 dark:bg-slate-900 dark:text-teal-300"
                 >
-                  <span>{didYouMeanDrugs[0].trade_name_ar}</span>
+                  <span>{qualifiedDidYouMeanDrugs[0].trade_name_ar}</span>
                   <span className="font-mono-num text-xs opacity-75" dir="ltr">
-                    ({didYouMeanDrugs[0].trade_name_en})
+                    ({qualifiedDidYouMeanDrugs[0].trade_name_en})
                   </span>
                 </button>
                 <span className="font-display text-base font-extrabold text-amber-950 dark:text-amber-200">؟</span>
               </div>
               <p className="text-xs text-amber-800 dark:text-amber-300">
-                لم نجد تطابقاً حرفياً لـ «{searchQuery}» — اضغط على الاسم الصحيح أعلاه أو تصفح أقرب {didYouMeanDrugs.length} أدوية مشابهة فوراً:
+                لم نجد تطابقاً حرفياً لـ «{searchQuery}» — اضغط على الاسم الصحيح أعلاه أو تصفح أقرب {qualifiedDidYouMeanDrugs.length} أدوية مشابهة فوراً:
               </p>
             </div>
             {globalDrugs.length === 0 && !aiFallbackDrug && (
@@ -659,13 +720,13 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                 disabled={globalSearching}
                 className="rounded-lg border border-amber-400 bg-white px-3 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100 dark:border-amber-700 dark:bg-slate-900 dark:text-amber-200"
               >
-                بحث عالمي عن «{searchQuery}»
+                تحليل الاسم بالذكاء الاصطناعي
               </button>
             )}
           </div>
 
           <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
-            {didYouMeanDrugs.map((item) => (
+            {qualifiedDidYouMeanDrugs.map((item) => (
               <div
                 key={item.id}
                 className="flex flex-col justify-between gap-2.5 rounded-xl border border-amber-200 bg-white p-3.5 text-right transition-colors hover:border-teal-600 dark:border-amber-900/70 dark:bg-slate-900"
@@ -782,7 +843,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
       ) : (
         <>
           {/* Results Header */}
-          {(totalCount > 0 || didYouMeanDrugs.length === 0) && (
+          {(totalCount > 0 || qualifiedDidYouMeanDrugs.length === 0) && (
             <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
               <span>
                 {showFavoritesOnly ? 'قائمة أدويتي المحفوظة: ' : 'النتائج المعروضة: '}
@@ -806,23 +867,42 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                 </div>
               ))}
             </div>
-          ) : totalCount === 0 && didYouMeanDrugs.length === 0 ? (
+          ) : totalCount === 0 && qualifiedDidYouMeanDrugs.length === 0 ? (
             <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center dark:border-slate-800 dark:bg-slate-900">
               <Pill className="mx-auto h-10 w-10 text-slate-300 dark:text-slate-600" />
               <h2 className="font-display mt-3 text-lg font-bold text-slate-900 dark:text-white">
-                {showFavoritesOnly ? 'قائمة «أدويتي» فارغة حالياً' : 'لا توجد نتائج مطابقة لبحثك'}
+                {showFavoritesOnly
+                  ? 'قائمة «أدويتي» فارغة حالياً'
+                  : searchQuery.trim()
+                  ? `لم يُعثر على «${searchQuery.trim()}» في القائمة المحلية`
+                  : 'لم يُعثر على نتائج مطابقة في القائمة المحلية'}
               </h2>
               <p className="mt-1.5 text-sm text-slate-500 dark:text-slate-400">
                 {showFavoritesOnly
                   ? 'اضغط على أيقونة القلب ❤️ في بطاقة أي دواء لحفظه هنا وضبط منبه مواعيد الجرعات له.'
-                  : 'تأكد من تهجئة اسم الدواء أو المادة الفعالة، أو امسح عبوة الدواء بالكاميرا أو الباركود للتعرف الفوري.'}
+                  : 'لم نعرض أدوية غير متطابقة حفاظاً على الدقة؛ يمكنك تحليل الاسم بالذكاء الاصطناعي أو مسح عبوة الدواء بالكاميرا.'}
               </p>
               <div className="mt-5 flex flex-wrap items-center justify-center gap-3">
+                {!showFavoritesOnly && searchQuery.trim().length >= 2 && (
+                  <button
+                    type="button"
+                    onClick={onForceGlobalSearch}
+                    disabled={globalSearching}
+                    className="btn-3d-emerald inline-flex min-h-[42px] items-center gap-2 rounded-xl px-4 py-2 text-xs font-extrabold disabled:opacity-60"
+                  >
+                    {globalSearching ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Sparkles className="h-4 w-4" />
+                    )}
+                    <span>{globalSearching ? 'جاري التحليل والبحث...' : 'تحليل الاسم بالذكاء الاصطناعي'}</span>
+                  </button>
+                )}
                 {hasActiveFilters && (
                   <button
                     type="button"
                     onClick={onResetFilters}
-                    className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
+                    className="rounded-xl border border-slate-300 bg-white px-4 py-2.5 text-xs font-semibold text-slate-800 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                   >
                     إعادة ضبط البحث
                   </button>
@@ -830,7 +910,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                 <button
                   type="button"
                   onClick={onOpenScanner}
-                  className="rounded-lg bg-teal-700 px-4 py-2 text-xs font-semibold text-white hover:bg-teal-800"
+                  className="rounded-xl bg-teal-700 px-4 py-2.5 text-xs font-semibold text-white hover:bg-teal-800"
                 >
                   بحث بالكاميرا والباركود
                 </button>

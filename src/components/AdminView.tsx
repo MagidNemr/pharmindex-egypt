@@ -325,10 +325,14 @@ export const AdminView: React.FC<AdminViewProps> = ({
         }
         const salt = createRandomSaltHex();
         const hashHex = await hashStaticAdminPassword(passwordInput, salt);
-        localStorage.setItem(
-          STATIC_ADMIN_AUTH_KEY,
-          JSON.stringify({ username: cleanUser, salt, hashHex } satisfies StaticAdminAuthRecord)
-        );
+        try {
+          localStorage.setItem(
+            STATIC_ADMIN_AUTH_KEY,
+            JSON.stringify({ username: cleanUser, salt, hashHex } satisfies StaticAdminAuthRecord)
+          );
+        } catch {
+          // Ignore storage quota or private mode failures
+        }
         onAdminAuthenticated('static-admin-session', cleanUser);
         setPasswordInput('');
         setAuthStatus({ claimed: true, envConfigured: false, username: cleanUser });
@@ -946,7 +950,11 @@ export const AdminView: React.FC<AdminViewProps> = ({
             <button
               type="button"
               onClick={() => {
-                localStorage.removeItem(STATIC_ADMIN_AUTH_KEY);
+                try {
+                  localStorage.removeItem(STATIC_ADMIN_AUTH_KEY);
+                } catch {
+                  // Ignore storage restrictions
+                }
                 setAuthStatus({ claimed: false, envConfigured: false });
                 setAuthError(null);
                 setPasswordInput('');
