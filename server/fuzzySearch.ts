@@ -39,6 +39,24 @@ export function levenshteinDistance(a: string, b: string): number {
   return prev[n];
 }
 
+function normalizePhoneticSkeleton(normText: string): string {
+  if (!normText) return '';
+  return normText
+    // English phonetic equivalents
+    .replace(/ph/g, 'f')
+    .replace(/[kq]/g, 'c')
+    .replace(/z/g, 's')
+    .replace(/y/g, 'i')
+    .replace(/ee/g, 'i')
+    .replace(/oo/g, 'u')
+    .replace(/x/g, 'ks')
+    // Arabic common typo equivalents: strip medial silent Alef in drug transliterations (بانادول <-> بنادول)
+    .replace(/([\u0621-\u064A])ا+([\u0621-\u064A])/g, '$1$2')
+    // Collapse consecutive duplicate characters (ll -> l, tt -> t, نن -> ن)
+    .replace(/(.)\1+/g, '$1')
+    .trim();
+}
+
 function similarityRatio(a: string, b: string): number {
   if (!a || !b) return 0;
   if (a === b) return 1;
@@ -47,7 +65,23 @@ function similarityRatio(a: string, b: string): number {
   }
   const dist = levenshteinDistance(a, b);
   const maxLen = Math.max(a.length, b.length);
-  return Math.max(0, 1 - dist / maxLen);
+  let score = Math.max(0, 1 - dist / maxLen);
+
+  const pa = normalizePhoneticSkeleton(a);
+  const pb = normalizePhoneticSkeleton(b);
+  if (pa.length >= 2 && pb.length >= 2) {
+    if (pa === pb) {
+      score = Math.max(score, 0.96);
+    } else if (pb.includes(pa)) {
+      score = Math.max(score, pb.startsWith(pa) ? 0.9 : 0.82);
+    } else {
+      const pDist = levenshteinDistance(pa, pb);
+      const pMaxLen = Math.max(pa.length, pb.length);
+      score = Math.max(score, Math.max(0, 1 - pDist / pMaxLen) * 0.96);
+    }
+  }
+
+  return score;
 }
 
 export function drugMatchesNormalizedTokens(drug: Drug, rawQuery: string): boolean {
@@ -117,7 +151,7 @@ export function findClosestFuzzyDrugs(allDrugs: Drug[], rawQuery: string, limit 
       drug,
       score: scoreDrugFuzzySimilarity(drug, rawQuery),
     }))
-    .filter((entry) => entry.score >= 0.45)
+    .filter((entry) => entry.score >= 0.65)
     .sort((a, b) => b.score - a.score || b.drug.is_verified - a.drug.is_verified);
 
   const unique: Drug[] = [];
